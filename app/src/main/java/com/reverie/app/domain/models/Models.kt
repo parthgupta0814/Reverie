@@ -108,6 +108,10 @@ data class UserPreferences(
     val reminderMinute: Int = 0,
     val audioAmbientEnabled: Boolean = true,
     val audioVolume: Float = 0.7f,
+    val breathingMusicEnabled: Boolean = true,
+    val breathingVoiceEnabled: Boolean = true,
+    val breathingMusicVolume: Float = 0.65f,
+    val breathingVoiceVolume: Float = 0.85f,
 )
 
 data class Ritual(

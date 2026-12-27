@@ -127,6 +127,20 @@ class PreferencesRepositoryImpl @Inject constructor(
         preferencesDataSource.setAudioPreferences(ambientEnabled, volume)
     }
 
+    override suspend fun setBreathingAudioPreferences(
+        musicEnabled: Boolean,
+        voiceEnabled: Boolean,
+        musicVolume: Float,
+        voiceVolume: Float,
+    ) {
+        preferencesDataSource.setBreathingAudioPreferences(
+            musicEnabled = musicEnabled,
+            voiceEnabled = voiceEnabled,
+            musicVolume = musicVolume,
+            voiceVolume = voiceVolume,
+        )
+    }
+
     override suspend fun resetOnboardingForDebug() {
         preferencesDataSource.setOnboardingCompleted(false)
     }

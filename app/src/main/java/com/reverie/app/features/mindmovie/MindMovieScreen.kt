@@ -65,15 +65,28 @@ import com.reverie.app.core.designsystem.illustrations.CelestialCrescentIllustra
 import com.reverie.app.core.designsystem.theme.ReverieSpacing
 import com.reverie.app.core.designsystem.theme.ReverieThemeDefaults
 import com.reverie.app.core.media.LocalVisionImage
+import com.reverie.app.domain.models.MindMovieOrientation
 import com.reverie.app.domain.models.VisionBoard
+import com.reverie.app.features.mindmovie.player.PlaybackOrientationPickerDialog
 
 @Composable
 fun MindMovieRoute(
     onOpenBoard: (Long) -> Unit,
-    onPlayBoard: (Long) -> Unit,
+    onPlayBoard: (Long, MindMovieOrientation) -> Unit,
     viewModel: MindMovieViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var pendingPlayBoardId by rememberSaveable { mutableStateOf<Long?>(null) }
+
+    pendingPlayBoardId?.let { targetBoardId ->
+        PlaybackOrientationPickerDialog(
+            onSelectOrientation = { orientation ->
+                pendingPlayBoardId = null
+                onPlayBoard(targetBoardId, orientation)
+            },
+            onDismiss = { pendingPlayBoardId = null },
+        )
+    }
 
     LaunchedEffect(uiState.lastCreatedBoardId) {
         val created = uiState.lastCreatedBoardId ?: return@LaunchedEffect
@@ -87,7 +100,7 @@ fun MindMovieRoute(
         MindMovieScreen(
             uiState = uiState,
             onOpenBoard = onOpenBoard,
-            onPlayBoard = onPlayBoard,
+            onPlayBoard = { boardId -> pendingPlayBoardId = boardId },
             onCreateBoard = viewModel::createBoard,
             onRenameBoard = viewModel::renameBoard,
             onDuplicateBoard = viewModel::duplicateBoard,

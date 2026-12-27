@@ -39,6 +39,12 @@ interface PreferencesRepository {
     suspend fun setThemeMode(themeMode: ThemeMode)
     suspend fun setDailyReminders(enabled: Boolean, hour: Int, minute: Int)
     suspend fun setAudioPreferences(ambientEnabled: Boolean, volume: Float)
+    suspend fun setBreathingAudioPreferences(
+        musicEnabled: Boolean,
+        voiceEnabled: Boolean,
+        musicVolume: Float,
+        voiceVolume: Float,
+    )
     suspend fun resetOnboardingForDebug()
 }
 

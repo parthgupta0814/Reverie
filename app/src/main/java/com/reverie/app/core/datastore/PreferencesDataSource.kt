@@ -32,6 +32,10 @@ class PreferencesDataSource @Inject constructor(
         val REMINDER_MINUTE = intPreferencesKey("reminder_minute")
         val AUDIO_AMBIENT_ENABLED = booleanPreferencesKey("audio_ambient_enabled")
         val AUDIO_VOLUME = floatPreferencesKey("audio_volume")
+        val BREATHING_MUSIC_ENABLED = booleanPreferencesKey("breathing_music_enabled")
+        val BREATHING_VOICE_ENABLED = booleanPreferencesKey("breathing_voice_enabled")
+        val BREATHING_MUSIC_VOLUME = floatPreferencesKey("breathing_music_volume")
+        val BREATHING_VOICE_VOLUME = floatPreferencesKey("breathing_voice_volume")
     }
 
     val userPreferences: Flow<UserPreferences> = dataStore.data
@@ -54,6 +58,10 @@ class PreferencesDataSource @Inject constructor(
                 reminderMinute = prefs[Keys.REMINDER_MINUTE] ?: 0,
                 audioAmbientEnabled = prefs[Keys.AUDIO_AMBIENT_ENABLED] ?: true,
                 audioVolume = (prefs[Keys.AUDIO_VOLUME] ?: 0.7f).coerceIn(0f, 1f),
+                breathingMusicEnabled = prefs[Keys.BREATHING_MUSIC_ENABLED] ?: true,
+                breathingVoiceEnabled = prefs[Keys.BREATHING_VOICE_ENABLED] ?: true,
+                breathingMusicVolume = (prefs[Keys.BREATHING_MUSIC_VOLUME] ?: 0.65f).coerceIn(0f, 1f),
+                breathingVoiceVolume = (prefs[Keys.BREATHING_VOICE_VOLUME] ?: 0.85f).coerceIn(0f, 1f),
             )
         }
 
@@ -100,6 +108,20 @@ class PreferencesDataSource @Inject constructor(
         dataStore.edit { prefs ->
             prefs[Keys.AUDIO_AMBIENT_ENABLED] = ambientEnabled
             prefs[Keys.AUDIO_VOLUME] = volume.coerceIn(0f, 1f)
+        }
+    }
+
+    suspend fun setBreathingAudioPreferences(
+        musicEnabled: Boolean,
+        voiceEnabled: Boolean,
+        musicVolume: Float,
+        voiceVolume: Float,
+    ) {
+        dataStore.edit { prefs ->
+            prefs[Keys.BREATHING_MUSIC_ENABLED] = musicEnabled
+            prefs[Keys.BREATHING_VOICE_ENABLED] = voiceEnabled
+            prefs[Keys.BREATHING_MUSIC_VOLUME] = musicVolume.coerceIn(0f, 1f)
+            prefs[Keys.BREATHING_VOICE_VOLUME] = voiceVolume.coerceIn(0f, 1f)
         }
     }
 

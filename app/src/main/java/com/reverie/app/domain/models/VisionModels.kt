@@ -2,6 +2,35 @@ package com.reverie.app.domain.models
 
 val SLIDE_DURATION_OPTIONS: List<Int> = listOf(4, 6, 8, 12, 15)
 
+enum class MindMovieOrientation(
+    val storageValue: String,
+    val label: String,
+    val aspectLabel: String,
+    val description: String,
+) {
+    PORTRAIT(
+        storageValue = "PORTRAIT",
+        label = "Portrait Mode",
+        aspectLabel = "9:16",
+        description = "Vertical viewing with accessible controls",
+    ),
+    LANDSCAPE(
+        storageValue = "LANDSCAPE",
+        label = "Landscape Mode",
+        aspectLabel = "16:9",
+        description = "Immersive widescreen fullscreen playback",
+    ),
+    ;
+
+    val toggled: MindMovieOrientation
+        get() = if (this == PORTRAIT) LANDSCAPE else PORTRAIT
+
+    companion object {
+        fun fromStorage(value: String?): MindMovieOrientation =
+            entries.firstOrNull { it.storageValue.equals(value, ignoreCase = true) } ?: PORTRAIT
+    }
+}
+
 data class VisionSlide(
     val id: Long,
     val boardId: Long,

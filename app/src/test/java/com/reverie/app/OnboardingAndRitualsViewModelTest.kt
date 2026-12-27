@@ -202,6 +202,20 @@ class OnboardingAndRitualsViewModelTest {
             )
         }
 
+        override suspend fun setBreathingAudioPreferences(
+            musicEnabled: Boolean,
+            voiceEnabled: Boolean,
+            musicVolume: Float,
+            voiceVolume: Float,
+        ) {
+            flow.value = flow.value.copy(
+                breathingMusicEnabled = musicEnabled,
+                breathingVoiceEnabled = voiceEnabled,
+                breathingMusicVolume = musicVolume,
+                breathingVoiceVolume = voiceVolume,
+            )
+        }
+
         override suspend fun resetOnboardingForDebug() {
             flow.value = flow.value.copy(onboardingCompleted = false)
         }

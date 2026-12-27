@@ -204,3 +204,36 @@
 ### 5. Next Steps (Milestone 4)
 1. Install the latest `app-debug.apk` from Google Drive on an Android device to test Photo Picker import, slide reordering, voiceover recording, audio ducking, and fullscreen Mind Movie playback.
 2. When approved, begin **Milestone 4: Journal** (four-category writing editor, mood tags, voice notes, and monthly pattern visualization matching the collage).
+
+---
+
+## Feature Improvements: Mind Movie Orientation & Guided Breathing Timer
+
+**Date:** 2026-12-27  
+**Status:** Complete — Ready for Review (Stopped before Milestone 4 as requested)
+
+### 1. Mind Movie — Portrait & Landscape Playback
+- Added `MindMovieOrientation` (`PORTRAIT` 9:16, `LANDSCAPE` 16:9) in `VisionModels.kt`.
+- Added `android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"` on `MainActivity` so switching orientation during playback never destroys the Activity or interrupts audio.
+- Added `PlaybackOrientationPickerDialog` before starting playback across all three entry points (`MindMovieScreen`, `BoardDetailScreen`, `SlideEditorScreen`) and passed `?startIndex={startIndex}&orientation={orientation}` in `ReverieRoutes` / `ReverieNavHost`.
+- Enhanced `MindMoviePlayerViewModel` to persist `saved_elapsed_ms` and `saved_orientation` in `SavedStateHandle`, support instant in-player `toggleOrientation()` without restarting music or resetting progress, and auto-hide controls after `3.5s` during active Landscape playback.
+- Enhanced `MindMoviePlayerScreen` to:
+  - Lock `ActivityInfo.SCREEN_ORIENTATION_PORTRAIT` / `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` only while active, restoring `previousOrientation` on exit/dispose.
+  - Render a soft ambient atmospheric backdrop (`blur(28.dp)` on API 31+, dimmed veil fallback) behind an aspect-safe `ContentScale.Fit` foreground inside a `9:16` (Portrait) or `16:9` (Landscape) frame — zero unwanted stretching or cropping.
+  - Provide a dedicated rotation toggle icon button (`Icons.Outlined.ScreenRotation`), aspect badge, and compact landscape transport layout.
+
+### 2. Breathing Timer — Relaxing Music + Guided Voice
+- Created `AmbientSoundscapeGenerator.kt` — an original, seamless, royalty-free stereo PCM 16-bit ambient pad (detuned C3/G3/C4/D4/E4 voices + slow incommensurate LFO swells + subtle filtered breeze, headroom-capped at `0.42`, cosine fade-in/out over `2.5s`).
+- Created `BreathingAudioEngine.kt` (`AudioTrack` streaming engine) with `BreathingAudioMixCalculator`, smooth voice-ducking (`0.45x`), transient AudioFocus ducking (`0.35x`), incoming-call focus loss listener, pause/resume, gentle session-end fade-out, and deterministic cleanup.
+- Created `BreathingVoiceGuide.kt` using native Android `TextToSpeech` (calm `0.85f` rate, `0.95f` pitch, `QUEUE_FLUSH` anti-overlap, `UtteranceProgressListener` callbacks driving ambient ducking, independent `KEY_PARAM_VOLUME`, graceful unavailable fallback).
+- Extended `BreathPhase` (`"Inhale..."`, `"Hold..."`, `"Exhale slowly..."`), `BreathingPhaseSnapshot` (`cycleIndex`), and added `BreathingPhaseTransitionTracker` ensuring each spoken cue fires once per true phase boundary and never fires stale cues on lifecycle resume.
+- Added persisted DataStore keys for `breathing_music_enabled`, `breathing_voice_enabled`, `breathing_music_volume`, and `breathing_voice_volume` across `UserPreferences`, `PreferencesDataSource`, `PreferencesRepository`, and `RepositoryImpls`.
+- Upgraded `BreathingTimerViewModel` and `BreathingTimerScreen` with a calm, editorial `Sound & Guidance` card (independent music/voice toggles & sliders, reduced-motion toggle, subtle celestial accents, cycle counter, and audio interruption notice), pausing cleanly on `ON_PAUSE` and releasing native audio/TTS resources on exit.
+
+### 3. Build & Verification Results
+- **`gradle assembleDebug --no-daemon`:** PASS (`19,085,742 bytes`, SHA-256 `e5ed97855247385ba508087e7e6a6e7383ebf916a49cbcf45a27a03d519116bc`, `apksigner` & ZIP archive verified, 0 Kotlin warnings).
+- **`gradle lintDebug --no-daemon`:** PASS (0 errors).
+- **`gradle testDebugUnitTest --no-daemon`:** **41/41 PASSED** (0 failures, 0 errors, 0 skipped), including 6 new tests in `FeatureImprovementsTest` (orientation parsing/toggling/routing, single-fire phase cues & silent resume sync, seamless bounded stereo ambient PCM & fade envelope, independent mix/ducking math, incoming-call focus loss handling, and DataStore breathing audio preferences).
+
+### 4. Known Limitations
+- No physical Android device/emulator or audio hardware is present in this VM; visual rotation transition smoothness, TTS voice timbre/balance against the synthesized pad, and live phone call interruption testing should be checked on a real Android device.
