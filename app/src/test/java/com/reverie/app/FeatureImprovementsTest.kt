@@ -3,21 +3,37 @@ package com.reverie.app
 import android.content.Context
 import android.media.AudioManager
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.reverie.app.core.audio.AmbientSoundscapeGenerator
 import com.reverie.app.core.audio.BreathingAudioEngine
 import com.reverie.app.core.audio.BreathingAudioMixCalculator
+import com.reverie.app.core.audio.MindMovieAudioMixer
 import com.reverie.app.core.datastore.PreferencesDataSource
 import com.reverie.app.core.navigation.ReverieRoutes
+import com.reverie.app.domain.models.AudioRecording
 import com.reverie.app.domain.models.MindMovieOrientation
+import com.reverie.app.domain.models.MindMovieSlideItem
+import com.reverie.app.domain.models.VisionBoard
+import com.reverie.app.domain.models.VisionBoardDetail
+import com.reverie.app.domain.models.VisionSlide
+import com.reverie.app.domain.repositories.VisionBoardRepository
+import com.reverie.app.features.mindmovie.player.MindMoviePlayerViewModel
 import com.reverie.app.features.rituals.breathing.BreathPhase
 import com.reverie.app.features.rituals.breathing.BreathingCycleCalculator
 import com.reverie.app.features.rituals.breathing.BreathingPhaseTransitionTracker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,18 +56,81 @@ class FeatureImprovementsTest {
 
     @Test
     fun mindMovieOrientationParsesTogglesAndEncodesInRoute() {
-        assertEquals(MindMovieOrientation.PORTRAIT, MindMovieOrientation.fromStorage(null))
+        assertEquals(MindMovieOrientation.LANDSCAPE, MindMovieOrientation.fromStorage(null))
         assertEquals(MindMovieOrientation.PORTRAIT, MindMovieOrientation.fromStorage("PORTRAIT"))
         assertEquals(MindMovieOrientation.LANDSCAPE, MindMovieOrientation.fromStorage("landscape"))
         assertEquals(MindMovieOrientation.LANDSCAPE, MindMovieOrientation.PORTRAIT.toggled)
         assertEquals(MindMovieOrientation.PORTRAIT, MindMovieOrientation.LANDSCAPE.toggled)
 
+        val defaultRoute = ReverieRoutes.mindMoviePlayRoute(42L, startIndex = 1)
         val portraitRoute = ReverieRoutes.mindMoviePlayRoute(42L, startIndex = 1, orientation = "PORTRAIT")
-        val landscapeRoute = ReverieRoutes.mindMoviePlayRoute(42L, startIndex = 2, orientation = "LANDSCAPE")
+        assertTrue(defaultRoute.contains("orientation=LANDSCAPE"))
         assertTrue(portraitRoute.contains("orientation=PORTRAIT"))
-        assertTrue(landscapeRoute.contains("orientation=LANDSCAPE"))
-        assertTrue(landscapeRoute.contains("startIndex=2"))
+        assertTrue(defaultRoute.contains("startIndex=1"))
         assertFalse(ReverieRoutes.shouldShowBottomBar(ReverieRoutes.MIND_MOVIE_PLAY))
+    }
+
+    @Test
+    fun mindMoviePlayerDefaultsToLandscapeAndPreservesPlaybackOnOrientationToggle() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val mixer = MindMovieAudioMixer(context)
+            val board = VisionBoard(
+                id = 7L,
+                title = "Morning Focus",
+                description = "",
+                coverImagePath = null,
+                slideDurationSeconds = 4,
+            )
+            val slides = listOf(
+                MindMovieSlideItem(
+                    slide = VisionSlide(1L, 7L, null, null, "", "First", 0, durationSeconds = 4),
+                ),
+                MindMovieSlideItem(
+                    slide = VisionSlide(2L, 7L, null, null, "", "Second", 1, durationSeconds = 4),
+                ),
+            )
+            val repo = FakeMindMovieRepository(VisionBoardDetail(board, slides))
+            val savedState = SavedStateHandle(
+                mapOf<String, Any>(
+                    "boardId" to 7L,
+                    "startIndex" to 0,
+                    MindMoviePlayerViewModel.KEY_SAVED_ELAPSED_MS to 6_000L,
+                ),
+            )
+            val vm = MindMoviePlayerViewModel(savedState, repo, mixer)
+            runCurrent()
+
+            assertEquals(MindMovieOrientation.LANDSCAPE, vm.uiState.value.orientation)
+            assertTrue(vm.uiState.value.isPlaying)
+            assertEquals(1, vm.uiState.value.position.slideIndex)
+            val elapsedBefore = savedState.get<Long>(MindMoviePlayerViewModel.KEY_SAVED_ELAPSED_MS) ?: 0L
+            assertTrue(elapsedBefore >= 6_000L)
+
+            // Toggle to Portrait: keeps playing, preserves slide & elapsed progress
+            vm.toggleOrientation()
+            assertEquals(MindMovieOrientation.PORTRAIT, vm.uiState.value.orientation)
+            assertEquals("PORTRAIT", savedState.get<String>(MindMoviePlayerViewModel.KEY_SAVED_ORIENTATION))
+            assertTrue(vm.uiState.value.isPlaying)
+            assertEquals(1, vm.uiState.value.position.slideIndex)
+            val elapsedInPortrait = savedState.get<Long>(MindMoviePlayerViewModel.KEY_SAVED_ELAPSED_MS) ?: 0L
+            assertTrue(elapsedInPortrait >= elapsedBefore)
+
+            // Toggle back to Landscape: still playing, elapsed progress never reset
+            vm.toggleOrientation()
+            assertEquals(MindMovieOrientation.LANDSCAPE, vm.uiState.value.orientation)
+            assertEquals("LANDSCAPE", savedState.get<String>(MindMoviePlayerViewModel.KEY_SAVED_ORIENTATION))
+            assertTrue(vm.uiState.value.isPlaying)
+            assertEquals(1, vm.uiState.value.position.slideIndex)
+            val elapsedBackLandscape = savedState.get<Long>(MindMoviePlayerViewModel.KEY_SAVED_ELAPSED_MS) ?: 0L
+            assertTrue(elapsedBackLandscape >= elapsedInPortrait)
+
+            vm.stopAndRelease()
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
@@ -62,24 +141,26 @@ class FeatureImprovementsTest {
         assertEquals("Hold...", BreathPhase.HOLD.spokenInstruction)
         assertEquals("Exhale slowly...", BreathPhase.EXHALE.spokenInstruction)
 
-        // Start of cycle 0 -> inhale fires once
+        // Start of cycle 0 -> inhale fires once (0..4999ms)
         assertEquals(BreathPhase.INHALE, tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(0L)))
-        assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(1_500L)))
-        assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(3_900L)))
+        assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(2_000L)))
+        assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(4_999L)))
 
-        // Transition to Hold at 4s
-        assertEquals(BreathPhase.HOLD, tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(4_000L)))
-        assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(6_200L)))
+        // Transition to Hold at 5s (5000..8999ms)
+        assertEquals(BreathPhase.HOLD, tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(5_000L)))
+        assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(7_200L)))
+        assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(8_999L)))
 
-        // Transition to Exhale at 8s
-        assertEquals(BreathPhase.EXHALE, tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(8_050L)))
+        // Transition to Exhale at 9s (9000..13999ms)
+        assertEquals(BreathPhase.EXHALE, tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(9_000L)))
         assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(12_000L)))
+        assertNull(tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(13_999L)))
 
         // Cycle 1 repeats Inhale at 14s
         assertEquals(BreathPhase.INHALE, tracker.onSnapshot(BreathingCycleCalculator.snapshotAtElapsedMs(14_000L)))
 
         // Resuming from background syncs silently without firing stale phase
-        val resumedSnapshot = BreathingCycleCalculator.snapshotAtElapsedMs(22_500L) // Cycle 1 Exhale
+        val resumedSnapshot = BreathingCycleCalculator.snapshotAtElapsedMs(23_500L) // Cycle 1 Exhale
         tracker.syncSilently(resumedSnapshot)
         assertNull(tracker.onSnapshot(resumedSnapshot))
         // Next true transition (Cycle 2 Inhale at 28s) fires normally
@@ -170,3 +251,51 @@ class FeatureImprovementsTest {
         assertEquals(0.9f, updated.breathingVoiceVolume, 0.001f)
     }
 }
+
+private class FakeMindMovieRepository(
+    private val detail: VisionBoardDetail,
+) : VisionBoardRepository {
+    override fun observeBoards(): Flow<List<VisionBoard>> = flowOf(listOf(detail.board))
+    override fun observeBoardDetail(boardId: Long): Flow<VisionBoardDetail?> =
+        flowOf(if (boardId == detail.board.id) detail else null)
+    override suspend fun getBoardById(boardId: Long): VisionBoard? =
+        if (boardId == detail.board.id) detail.board else null
+    override suspend fun createBoard(title: String, description: String): Long = detail.board.id
+    override suspend fun updateBoard(board: VisionBoard) = Unit
+    override suspend fun duplicateBoard(boardId: Long): Long? = null
+    override suspend fun deleteBoard(boardId: Long) = Unit
+    override suspend fun updateBoardMusic(
+        boardId: Long,
+        musicPath: String?,
+        musicTitle: String,
+        enabled: Boolean,
+        volume: Float,
+    ) = Unit
+    override suspend fun updateBoardRepeat(boardId: Long, repeatEnabled: Boolean) = Unit
+    override suspend fun addSlide(
+        boardId: Long,
+        imagePath: String?,
+        thumbnailPath: String?,
+        affirmationText: String,
+        durationSeconds: Int,
+    ): Long = 0L
+    override suspend fun updateSlide(
+        slideId: Long,
+        imagePath: String?,
+        thumbnailPath: String?,
+        affirmationText: String,
+        caption: String,
+        durationSeconds: Int,
+    ) = Unit
+    override suspend fun reorderSlides(boardId: Long, orderedSlideIds: List<Long>) = Unit
+    override suspend fun deleteSlide(slideId: Long) = Unit
+    override suspend fun attachVoiceover(
+        slideId: Long,
+        filePath: String,
+        durationMs: Long,
+        title: String,
+    ): AudioRecording = AudioRecording(1L, filePath, durationMs, title, AudioRecording.LINKED_TYPE_VISION_SLIDE, slideId, 0L)
+    override suspend fun deleteVoiceover(slideId: Long) = Unit
+    override suspend fun getRecordingById(recordingId: Long): AudioRecording? = null
+}
+

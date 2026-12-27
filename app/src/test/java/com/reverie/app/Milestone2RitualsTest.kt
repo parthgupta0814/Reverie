@@ -118,22 +118,51 @@ class Milestone2RitualsTest {
     }
 
     @Test
-    fun breathingCycleFollows446PhasesAccurately() {
-        val inhale = BreathingCycleCalculator.snapshotAtElapsedMs(1_500L)
-        assertEquals(BreathPhase.INHALE, inhale.phase)
-        assertTrue(inhale.scaleFraction in 0.55f..1.0f)
+    fun breathingCycleFollows545PhasesAccurately() {
+        assertEquals(5, BreathingCycleCalculator.INHALE_SEC)
+        assertEquals(4, BreathingCycleCalculator.HOLD_SEC)
+        assertEquals(5, BreathingCycleCalculator.EXHALE_SEC)
+        assertEquals(14, BreathingCycleCalculator.TOTAL_CYCLE_SEC)
+        assertEquals(5, BreathPhase.INHALE.durationSeconds)
+        assertEquals(4, BreathPhase.HOLD.durationSeconds)
+        assertEquals(5, BreathPhase.EXHALE.durationSeconds)
 
-        val hold = BreathingCycleCalculator.snapshotAtElapsedMs(5_000L)
-        assertEquals(BreathPhase.HOLD, hold.phase)
-        assertEquals(1.0f, hold.scaleFraction)
+        val inhaleStart = BreathingCycleCalculator.snapshotAtElapsedMs(0L)
+        assertEquals(BreathPhase.INHALE, inhaleStart.phase)
+        assertEquals(5, inhaleStart.phaseRemainingSeconds)
+        assertEquals(1, inhaleStart.cycleNumber)
+        assertEquals(0.55f, inhaleStart.scaleFraction, 0.001f)
 
-        val exhale = BreathingCycleCalculator.snapshotAtElapsedMs(10_000L)
-        assertEquals(BreathPhase.EXHALE, exhale.phase)
-        assertTrue(exhale.scaleFraction in 0.55f..1.0f)
+        val inhaleEnd = BreathingCycleCalculator.snapshotAtElapsedMs(4_999L)
+        assertEquals(BreathPhase.INHALE, inhaleEnd.phase)
+        assertEquals(1, inhaleEnd.phaseRemainingSeconds)
+        assertTrue(inhaleEnd.scaleFraction in 0.99f..1.0f)
+
+        val holdStart = BreathingCycleCalculator.snapshotAtElapsedMs(5_000L)
+        assertEquals(BreathPhase.HOLD, holdStart.phase)
+        assertEquals(4, holdStart.phaseRemainingSeconds)
+        assertEquals(1.0f, holdStart.scaleFraction, 0.001f)
+
+        val holdEnd = BreathingCycleCalculator.snapshotAtElapsedMs(8_999L)
+        assertEquals(BreathPhase.HOLD, holdEnd.phase)
+        assertEquals(1, holdEnd.phaseRemainingSeconds)
+        assertEquals(1.0f, holdEnd.scaleFraction, 0.001f)
+
+        val exhaleStart = BreathingCycleCalculator.snapshotAtElapsedMs(9_000L)
+        assertEquals(BreathPhase.EXHALE, exhaleStart.phase)
+        assertEquals(5, exhaleStart.phaseRemainingSeconds)
+        assertEquals(1.0f, exhaleStart.scaleFraction, 0.001f)
+
+        val exhaleEnd = BreathingCycleCalculator.snapshotAtElapsedMs(13_999L)
+        assertEquals(BreathPhase.EXHALE, exhaleEnd.phase)
+        assertEquals(1, exhaleEnd.phaseRemainingSeconds)
+        assertTrue(exhaleEnd.scaleFraction in 0.55f..0.56f)
 
         // Next cycle after 14s wraps smoothly back to inhale
-        val nextCycle = BreathingCycleCalculator.snapshotAtElapsedMs(14_500L)
+        val nextCycle = BreathingCycleCalculator.snapshotAtElapsedMs(14_000L)
         assertEquals(BreathPhase.INHALE, nextCycle.phase)
+        assertEquals(5, nextCycle.phaseRemainingSeconds)
+        assertEquals(2, nextCycle.cycleNumber)
     }
 
     @Test

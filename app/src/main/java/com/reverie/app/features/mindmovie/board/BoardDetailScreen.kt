@@ -87,32 +87,17 @@ import com.reverie.app.core.designsystem.theme.ReverieSpacing
 import com.reverie.app.core.designsystem.theme.ReverieThemeDefaults
 import com.reverie.app.core.media.LocalVisionImage
 import com.reverie.app.domain.models.MindMovieSlideItem
-import com.reverie.app.domain.models.MindMovieOrientation
 import com.reverie.app.features.mindmovie.player.MindMovieExportCapability
-import com.reverie.app.features.mindmovie.player.PlaybackOrientationPickerDialog
 import kotlin.math.roundToInt
 
 @Composable
 fun BoardDetailRoute(
     onBack: () -> Unit,
     onOpenSlideEditor: (boardId: Long, slideId: Long) -> Unit,
-    onPlayBoard: (boardId: Long, orientation: MindMovieOrientation) -> Unit,
+    onPlayBoard: (boardId: Long) -> Unit,
     viewModel: BoardDetailViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var showOrientationPicker by rememberSaveable { mutableStateOf(false) }
-
-    if (showOrientationPicker) {
-        PlaybackOrientationPickerDialog(
-            onSelectOrientation = { orientation ->
-                showOrientationPicker = false
-                viewModel.stopMusicPreview()
-                val boardId = uiState.detail?.board?.id ?: return@PlaybackOrientationPickerDialog
-                onPlayBoard(boardId, orientation)
-            },
-            onDismiss = { showOrientationPicker = false },
-        )
-    }
 
     LaunchedEffect(uiState.isDeleted) {
         if (uiState.isDeleted) onBack()
@@ -149,7 +134,9 @@ fun BoardDetailRoute(
                 onOpenSlideEditor(boardId, slideId)
             },
             onPlayBoard = {
-                showOrientationPicker = true
+                viewModel.stopMusicPreview()
+                val boardId = uiState.detail?.board?.id ?: return@BoardDetailScreen
+                onPlayBoard(boardId)
             },
             onMoveSlide = viewModel::moveSlide,
             onDeleteSlide = viewModel::deleteSlide,

@@ -27,7 +27,7 @@ enum class MindMovieOrientation(
 
     companion object {
         fun fromStorage(value: String?): MindMovieOrientation =
-            entries.firstOrNull { it.storageValue.equals(value, ignoreCase = true) } ?: PORTRAIT
+            entries.firstOrNull { it.storageValue.equals(value, ignoreCase = true) } ?: LANDSCAPE
     }
 }
 

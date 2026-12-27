@@ -138,12 +138,9 @@ fun ReverieApp(
                             onOpenBoard = { boardId ->
                                 navController.navigate(ReverieRoutes.mindMovieBoardRoute(boardId))
                             },
-                            onPlayBoard = { boardId, orientation ->
+                            onPlayBoard = { boardId ->
                                 navController.navigate(
-                                    ReverieRoutes.mindMoviePlayRoute(
-                                        boardId = boardId,
-                                        orientation = orientation.storageValue,
-                                    ),
+                                    ReverieRoutes.mindMoviePlayRoute(boardId = boardId),
                                 )
                             },
                         )
@@ -213,12 +210,9 @@ fun ReverieApp(
                             onOpenSlideEditor = { boardId, slideId ->
                                 navController.navigate(ReverieRoutes.mindMovieSlideRoute(boardId, slideId))
                             },
-                            onPlayBoard = { boardId, orientation ->
+                            onPlayBoard = { boardId ->
                                 navController.navigate(
-                                    ReverieRoutes.mindMoviePlayRoute(
-                                        boardId = boardId,
-                                        orientation = orientation.storageValue,
-                                    ),
+                                    ReverieRoutes.mindMoviePlayRoute(boardId = boardId),
                                 )
                             },
                         )
@@ -232,12 +226,11 @@ fun ReverieApp(
                     ) {
                         SlideEditorRoute(
                             onBack = { navController.popBackStack() },
-                            onPreviewFullscreen = { boardId, startIndex, orientation ->
+                            onPreviewFullscreen = { boardId, startIndex ->
                                 navController.navigate(
                                     ReverieRoutes.mindMoviePlayRoute(
                                         boardId = boardId,
                                         startIndex = startIndex,
-                                        orientation = orientation.storageValue,
                                     ),
                                 )
                             },
@@ -253,7 +246,7 @@ fun ReverieApp(
                             },
                             navArgument("orientation") {
                                 type = NavType.StringType
-                                defaultValue = "PORTRAIT"
+                                defaultValue = "LANDSCAPE"
                             },
                         ),
                     ) {

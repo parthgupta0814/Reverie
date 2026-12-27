@@ -29,7 +29,7 @@ data class MindMoviePlayerUiState(
     val repeatEnabled: Boolean = false,
     val controlsVisible: Boolean = true,
     val musicEnabled: Boolean = false,
-    val orientation: MindMovieOrientation = MindMovieOrientation.PORTRAIT,
+    val orientation: MindMovieOrientation = MindMovieOrientation.LANDSCAPE,
 ) {
     val activeSlide: MindMovieSlideItem? get() = slides.getOrNull(position.slideIndex)
 }

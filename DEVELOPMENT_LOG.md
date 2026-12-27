@@ -237,3 +237,34 @@
 
 ### 4. Known Limitations
 - No physical Android device/emulator or audio hardware is present in this VM; visual rotation transition smoothness, TTS voice timbre/balance against the synthesized pad, and live phone call interruption testing should be checked on a real Android device.
+
+---
+
+## Refinement: Mind Movie Default Landscape & 5-4-5 Breathing Cycle
+
+**Date:** 2026-12-27  
+**Status:** Complete — Ready for Review
+
+### 1. Mind Movie — Remove Pre-Playback Picker & Default to Landscape
+- Deleted `PlaybackOrientationPickerDialog.kt` and removed all references and intermediate picker state from `MindMovieScreen.kt`, `BoardDetailScreen.kt`, and `SlideEditorScreen.kt`.
+- Updated `MindMovieOrientation.fromStorage`, `ReverieRoutes.mindMoviePlayRoute`, `ReverieNavHost.kt` (`MIND_MOVIE_PLAY` argument default), and `MindMoviePlayerUiState` so Mind Movies launch directly into **Landscape (16:9)** immersive playback by default.
+- Kept the in-player `Icons.Outlined.ScreenRotation` toggle (`Landscape` ↔ `Portrait`) with instant switching, `SavedStateHandle` continuity (`saved_elapsed_ms`, `saved_orientation`), no movie/timer restart, aspect-safe `ContentScale.Fit` presentation, Landscape auto-hiding controls (`3.5s`), and restoration of the device's previous orientation on exit.
+
+### 2. Guided Breathing — Update Default Cycle to 5-4-5
+- Updated `BreathPhase` and `BreathingCycleCalculator` from `4-4-6` to **`5-4-5`** (`INHALE_SEC = 5`, `HOLD_SEC = 4`, `EXHALE_SEC = 5`, `TOTAL_CYCLE_SEC = 14`).
+- Updated `BreathingTimerScreen.kt` subtitle to interpolate `BreathingCycleCalculator` constants directly (`"Inhale 5s · Hold 4s · Exhale 5s"`).
+- Updated `BreathingTimerViewModel.pause()` to snapshot exact `remainingSeconds` and `phaseSnapshot` at the pause instant so pause/resume preserves the precise phase and remaining countdown.
+- Ambient soundscape, voice ducking, anti-overlap `QUEUE_FLUSH` TTS cues (`"Inhale..."`, `"Hold..."`, `"Exhale slowly..."`), and session reset on restart remain intact.
+
+### 3. Build, Test & Verification Results
+- **Stale reference check:** Verified zero remaining references to `PlaybackOrientationPickerDialog`, `pendingPlayBoardId`, `showOrientationPicker`, `4-4-6`, `Inhale 4s`, or `Exhale 6s` under `app/src/`.
+- **`gradle assembleDebug --no-daemon`:** PASS (`19,085,252 bytes`, SHA-256 `86825f4ab079fcb7bdf1058a880ea92f2d47c6fe6171712aecdc8ae53da076bc`, `apksigner` v2 verified, `unzip -tq` clean).
+- **`gradle lintDebug --no-daemon`:** PASS (`0` errors, `57` warnings).
+- **`gradle testDebugUnitTest --no-daemon`:** **42/42 PASSED** (0 failures, 0 errors, 0 skipped):
+  - Updated `Milestone2RitualsTest.breathingCycleFollows545PhasesAccurately` (exact 5s/4s/5s durations, 0/4999/5000/8999/9000/13999/14000ms boundaries, countdowns, scale fractions, cycle wrap).
+  - Updated `FeatureImprovementsTest` (`mindMovieOrientationParsesTogglesAndEncodesInRoute` defaults to `LANDSCAPE`; `breathingPhaseTransitionTrackerSpeaksOncePerPhaseAndSkipsStaleAfterResume` checks 0s/5s/9s/14s/28s boundaries).
+  - Added `FeatureImprovementsTest.mindMoviePlayerDefaultsToLandscapeAndPreservesPlaybackOnOrientationToggle` verifying default `LANDSCAPE`, live `toggleOrientation()` to `PORTRAIT` and back to `LANDSCAPE`, `SavedStateHandle` persistence, active `isPlaying`, slide index, and non-reset elapsed progress.
+
+### 4. Known Limitations
+- Hardware QA on a physical Android device is still recommended for real rotation smoothness, TTS voice timbre/balance, and incoming-call `AudioFocus` interruptions.
+

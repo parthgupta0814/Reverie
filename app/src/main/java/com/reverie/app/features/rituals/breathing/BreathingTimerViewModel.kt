@@ -183,12 +183,17 @@ class BreathingTimerViewModel @Inject constructor(
     fun pause(fromAudioFocusLoss: Boolean = false) {
         if (_uiState.value.status != BreathingStatus.RUNNING) return
         accumulatedElapsedMs += (SystemClock.elapsedRealtime() - lastStartedRealtimeMs).coerceAtLeast(0L)
+        val totalMs = _uiState.value.selectedDurationMinutes * 60_000L
+        val remainingMs = (totalMs - accumulatedElapsedMs).coerceAtLeast(0L)
+        val snapshot = BreathingCycleCalculator.snapshotAtElapsedMs(accumulatedElapsedMs)
         tickerJob?.cancel()
         voiceGuide.stop()
         audioEngine.stop(gentle = false, releaseFocus = true)
         _uiState.update {
             it.copy(
                 status = BreathingStatus.PAUSED,
+                remainingSeconds = (remainingMs + 999L) / 1000L,
+                phaseSnapshot = snapshot,
                 interruptedByAudioFocus = fromAudioFocusLoss,
             )
         }

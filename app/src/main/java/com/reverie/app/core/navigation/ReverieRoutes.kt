@@ -57,7 +57,7 @@ object ReverieRoutes {
     fun mindMoviePlayRoute(
         boardId: Long,
         startIndex: Int = 0,
-        orientation: String = "PORTRAIT",
+        orientation: String = "LANDSCAPE",
     ): String = "mind_movie_play/$boardId?startIndex=$startIndex&orientation=$orientation"
 
     // Routes where the persistent bottom navigation bar must remain visible.

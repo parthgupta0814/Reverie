@@ -161,7 +161,7 @@ fun BreathingTimerScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Inhale 4s · Hold 4s · Exhale 6s",
+                        text = "Inhale ${BreathingCycleCalculator.INHALE_SEC}s · Hold ${BreathingCycleCalculator.HOLD_SEC}s · Exhale ${BreathingCycleCalculator.EXHALE_SEC}s",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

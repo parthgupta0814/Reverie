@@ -5,9 +5,9 @@ enum class BreathPhase(
     val durationSeconds: Int,
     val spokenInstruction: String,
 ) {
-    INHALE("Inhale", 4, "Inhale..."),
+    INHALE("Inhale", 5, "Inhale..."),
     HOLD("Hold", 4, "Hold..."),
-    EXHALE("Exhale", 6, "Exhale slowly..."),
+    EXHALE("Exhale", 5, "Exhale slowly..."),
     ;
 }
 
@@ -23,13 +23,13 @@ data class BreathingPhaseSnapshot(
 }
 
 /**
- * Pure monotonic-time phase calculator for the 4-4-6 breathing cycle.
+ * Pure monotonic-time phase calculator for the 5-4-5 breathing cycle.
  * Using elapsed real time guarantees the timer remains accurate even after backgrounding.
  */
 object BreathingCycleCalculator {
-    const val INHALE_SEC = 4
+    const val INHALE_SEC = 5
     const val HOLD_SEC = 4
-    const val EXHALE_SEC = 6
+    const val EXHALE_SEC = 5
     const val TOTAL_CYCLE_SEC = INHALE_SEC + HOLD_SEC + EXHALE_SEC // 14s
 
     fun snapshotAtElapsedMs(elapsedMs: Long): BreathingPhaseSnapshot {

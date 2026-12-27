@@ -89,32 +89,19 @@ import com.reverie.app.core.designsystem.components.LoadingState
 import com.reverie.app.core.designsystem.theme.ReverieSpacing
 import com.reverie.app.core.designsystem.theme.ReverieThemeDefaults
 import com.reverie.app.core.media.LocalVisionImage
-import com.reverie.app.domain.models.MindMovieOrientation
 import com.reverie.app.domain.models.SLIDE_DURATION_OPTIONS
 import com.reverie.app.features.mindmovie.player.MindMovieExportCapability
-import com.reverie.app.features.mindmovie.player.PlaybackOrientationPickerDialog
 import kotlin.math.sin
 
 @Composable
 fun SlideEditorRoute(
     onBack: () -> Unit,
-    onPreviewFullscreen: (boardId: Long, startIndex: Int, orientation: MindMovieOrientation) -> Unit,
+    onPreviewFullscreen: (boardId: Long, startIndex: Int) -> Unit,
     viewModel: SlideEditorViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var showOrientationPicker by rememberSaveable { mutableStateOf(false) }
-
-    if (showOrientationPicker) {
-        PlaybackOrientationPickerDialog(
-            onSelectOrientation = { orientation ->
-                showOrientationPicker = false
-                onPreviewFullscreen(uiState.boardId, uiState.activeSlideIndex, orientation)
-            },
-            onDismiss = { showOrientationPicker = false },
-        )
-    }
 
     LaunchedEffect(uiState.isSaved, uiState.isDeleted) {
         if (uiState.isSaved || uiState.isDeleted) onBack()
@@ -164,7 +151,7 @@ fun SlideEditorRoute(
             },
             onSelectSlide = viewModel::selectSlide,
             onPreviewFullscreen = {
-                showOrientationPicker = true
+                onPreviewFullscreen(uiState.boardId, uiState.activeSlideIndex)
             },
             onMicClick = {
                 if (uiState.isRecording) {

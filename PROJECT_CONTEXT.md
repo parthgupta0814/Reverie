@@ -1,6 +1,6 @@
 # Reverie — Project Context
 
-> **Status:** Milestone 3 + Mind Movie & Breathing Timer Feature Improvements Complete  
+> **Status:** Milestone 3 + Mind Movie Default Landscape & 5-4-5 Guided Breathing Refinements Complete  
 > **Package Name:** `com.reverie.app`  
 > **Architecture:** Native Android · Kotlin · Jetpack Compose · Material 3 · Offline-First / Guest-First · Hilt DI
 
@@ -12,8 +12,8 @@
 
 The application is structured around four primary sections:
 
-1. **Rituals** — Daily intention dashboard, live Room-backed completion ring & streak, 369 Scripting, Custom Ritual Builder, dark obsidian Focus Mode, swipeable Affirmation Cards, **Guided 4-4-6 Breathing Timer with original seamless ambient soundscape + calm TTS voice cues + independent music/voice controls**, AudioTrack Frequency Sound Studio, and AlarmManager Reminders.
-2. **Mind Movie** — Multiple vision boards (asymmetric editorial gallery), Android Photo Picker import with EXIF orientation & thumbnails, LRU memory-safe image caching, drag-and-drop slide reordering, Slide Editor with `MediaRecorder` voiceovers & `4/6/8/12/15s` duration chips, optional local background music with smooth `~25%` voiceover ducking, and **immersive fullscreen Portrait (9:16) & Landscape (16:9) playback with aspect-safe presentation and live orientation switching**.
+1. **Rituals** — Daily intention dashboard, live Room-backed completion ring & streak, 369 Scripting, Custom Ritual Builder, dark obsidian Focus Mode, swipeable Affirmation Cards, **Guided 5-4-5 Breathing Timer (Inhale 5s · Hold 4s · Exhale 5s, 14s cycle) with original seamless ambient soundscape + calm TTS voice cues + independent music/voice controls**, AudioTrack Frequency Sound Studio, and AlarmManager Reminders.
+2. **Mind Movie** — Multiple vision boards (asymmetric editorial gallery), Android Photo Picker import with EXIF orientation & thumbnails, LRU memory-safe image caching, drag-and-drop slide reordering, Slide Editor with `MediaRecorder` voiceovers & `4/6/8/12/15s` duration chips, optional local background music with smooth `~25%` voiceover ducking, and **immersive fullscreen playback starting directly in Landscape (16:9) by default with instant in-player toggle to Portrait (9:16), no pre-playback dialog, aspect-safe presentation, and preserved playback state**.
 3. **Journal** — Reflective writing across four spaces. *(Milestone 1 placeholder)*
 4. **Time Capsule** — Sealed letters and voice notes unlocked at a future date. *(Milestone 1 placeholder)*
 
@@ -54,25 +54,25 @@ Defined in [`gradle/libs.versions.toml`](gradle/libs.versions.toml):
 - `core/audio/AmbientSoundscapeGenerator.kt` — Pure seamless stereo PCM synthesizer for original meditative ambient pad
 - `core/audio/BreathingAudioEngine.kt` — `AudioTrack` streaming engine with 2.5s cosine fades, voice/focus ducking, and call interruption handling
 - `core/audio/BreathingVoiceGuide.kt` — Native Android `TextToSpeech` wrapper (`"Inhale..."`, `"Hold..."`, `"Exhale slowly..."`)
-- `features/mindmovie/player/PlaybackOrientationPickerDialog.kt` — Pre-playback Portrait (9:16) / Landscape (16:9) chooser used by Gallery, Board Detail, and Slide Editor
-- `features/rituals/breathing/BreathingCycleCalculator.kt` — Added `spokenInstruction`, `cycleIndex`, and `BreathingPhaseTransitionTracker` (single-fire cues + silent resume sync)
-- `app/src/test/java/com/reverie/app/FeatureImprovementsTest.kt` — 6 automated unit/Robolectric tests covering orientation/routes, transition tracker, ambient PCM generation, mix/ducking math, focus loss, and DataStore persistence
+- `features/mindmovie/player/MindMoviePlayerViewModel.kt` — Defaults to Landscape (16:9), removes pre-playback picker flow, preserves live playback/audio/timer across instant Portrait ↔ Landscape toggles via `SavedStateHandle`
+- `features/rituals/breathing/BreathingCycleCalculator.kt` — **5-4-5** cycle (`INHALE_SEC = 5`, `HOLD_SEC = 4`, `EXHALE_SEC = 5`, 14s total) with `spokenInstruction`, `cycleIndex`, and `BreathingPhaseTransitionTracker` (single-fire cues + silent resume sync)
+- `app/src/test/java/com/reverie/app/FeatureImprovementsTest.kt` — 7 automated unit/Robolectric tests covering Landscape default & routing, `MindMoviePlayerViewModel` orientation toggle state preservation, 5-4-5 transition tracker, ambient PCM generation, mix/ducking math, focus loss, and DataStore persistence
 
 ---
 
 ## 4. Build & Test Status
 
-- **Debug Build (`assembleDebug`):** PASS (`app/build/outputs/apk/debug/app-debug.apk`, `19,085,742 bytes`, SHA-256 `e5ed97855247385ba508087e7e6a6e7383ebf916a49cbcf45a27a03d519116bc`, `apksigner` & ZIP verified, 0 Kotlin warnings).
-- **Unit & Robolectric Persistence Tests (`testDebugUnitTest`):** **41/41 PASSED** (0 failures, 0 errors, 0 skipped):
+- **Debug Build (`assembleDebug`):** PASS (`app/build/outputs/apk/debug/app-debug.apk`, `19,085,252 bytes`, SHA-256 `86825f4ab079fcb7bdf1058a880ea92f2d47c6fe6171712aecdc8ae53da076bc`, `apksigner` v2 & ZIP verified, 0 Kotlin warnings).
+- **Unit & Robolectric Persistence Tests (`testDebugUnitTest`):** **42/42 PASSED** (0 failures, 0 errors, 0 skipped):
   - `CoreDomainAndNavigationTest` (7/7)
-  - `FeatureImprovementsTest` (6/6)
+  - `FeatureImprovementsTest` (7/7)
   - `Milestone2PersistenceTest` (5/5)
   - `Milestone2RitualsTest` (9/9)
   - `Milestone3MindMovieTest` (6/6)
   - `Milestone3PersistenceTest` (3/3)
   - `OnboardingAndRitualsViewModelTest` (3/3)
   - `PersistenceVerificationTest` (2/2)
-- **Android Lint (`lintDebug`):** PASS (0 errors).
+- **Android Lint (`lintDebug`):** PASS (0 errors, 57 warnings).
 
 ---
 
