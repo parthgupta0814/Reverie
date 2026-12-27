@@ -1,6 +1,6 @@
 # Reverie — Project Context
 
-> **Status:** Milestone 2 Complete (Complete Rituals & Daily Practice System)  
+> **Status:** Milestone 3 Complete (Vision Boards & Cinematic Mind Movie System)  
 > **Package Name:** `com.reverie.app`  
 > **Architecture:** Native Android · Kotlin · Jetpack Compose · Material 3 · Offline-First / Guest-First · Hilt DI
 
@@ -12,9 +12,9 @@
 
 The application is structured around four primary sections:
 
-1. **Rituals** — Daily intention dashboard, live Room-backed completion ring & streak, 369 Scripting, Custom Ritual Builder, dark obsidian Focus Mode, swipeable Affirmation Cards, 4-4-6 Breathing Timer, AudioTrack Frequency Sound Studio, and AlarmManager Reminders. **(Implemented in Milestone 2)**
-2. **Mind Movie** — Vision board gallery and future fullscreen slide playback. *(Milestone 1 placeholder)*
-3. **Journal** — Reflective writing across four spaces (*Gratitude*, *Daily Reflection*, *Manifestation*, *Free Write*). *(Milestone 1 placeholder)*
+1. **Rituals** — Daily intention dashboard, live Room-backed completion ring & streak, 369 Scripting, Custom Ritual Builder, dark obsidian Focus Mode, swipeable Affirmation Cards, 4-4-6 Breathing Timer, AudioTrack Frequency Sound Studio, and AlarmManager Reminders. **(Complete — Milestone 2)**
+2. **Mind Movie** — Multiple vision boards (asymmetric editorial gallery), Android Photo Picker import with EXIF orientation & thumbnails, LRU memory-safe image caching, drag-and-drop slide reordering, Slide Editor with `MediaRecorder` voiceovers & `4/6/8/12/15s` duration chips, optional local background music with smooth `~25%` voiceover ducking, and immersive fullscreen playback. **(Complete — Milestone 3)**
+3. **Journal** — Reflective writing across four spaces. *(Milestone 1 placeholder)*
 4. **Time Capsule** — Sealed letters and voice notes unlocked at a future date. *(Milestone 1 placeholder)*
 
 ---
@@ -31,12 +31,17 @@ Defined in [`gradle/libs.versions.toml`](gradle/libs.versions.toml):
 - **Jetpack Compose BOM:** `2024.12.01` (Material 3, Material Icons Extended, UI Tooling)
 - **Navigation Compose:** `2.8.5`
 - **Lifecycle / ViewModel Compose:** `2.8.7`
-- **Room Database:** `2.6.1` (KSP, `exportSchema = true`, Kotlin codegen enabled, **v2** with `MIGRATION_1_2`)
+- **Room Database:** `2.6.1` (KSP, `exportSchema = true`, Kotlin codegen enabled, **v3** with `MIGRATION_1_2`, `MIGRATION_2_3`)
 - **DataStore Preferences:** `1.1.1`
 - **Coroutines:** `1.9.0`
 - **Hilt DI:** `2.52` + `hilt-navigation-compose:1.2.0`
-- **Audio:** Native Android `AudioTrack` (`PCM_16BIT`, stereo, `44.1 kHz`, `AudioFocusRequest`)
+- **Media & Audio:**
+  - Android Photo Picker (`PickVisualMedia`, `PickMultipleVisualMedia`) + SAF `OpenDocument("audio/*")`
+  - Native `BitmapFactory` downsampling (`RGB_565`, `ExifInterface`) + `LruCache` (`LocalBitmapCache`)
+  - Native `MediaRecorder` (AAC `.m4a`, `64 kbps`, `44.1 kHz`) + `MediaPlayer` audio mixer (`DuckingCurveCalculator`)
+  - Native `AudioTrack` (`PCM_16BIT`, stereo, `44.1 kHz`) for Rituals frequency tones
 - **Notifications:** `AlarmManager.setAndAllowWhileIdle` + `BroadcastReceiver` + `NotificationCompat` + Android 13+ `POST_NOTIFICATIONS`
+- **Permissions:** `POST_NOTIFICATIONS`, `RECORD_AUDIO` (requested at runtime only when used)
 - **Testing:** JUnit `4.13.2`, Robolectric `4.14.1`, `kotlinx-coroutines-test:1.9.0`, Turbine `1.2.0`, `androidx.room:room-testing:2.6.1`, `androidx.test:core:1.6.1`
 
 ---
@@ -50,97 +55,88 @@ com.reverie.app/
 ├── ReverieApplication.kt
 ├── MainActivity.kt
 ├── MainViewModel.kt
-├── di/
-│   └── AppModules.kt                  # Hilt bindings (DB, DataStore, Repos, Scheduler, Storage)
+├── di/AppModules.kt
 ├── core/
 │   ├── audio/
-│   │   ├── AudioSampleGenerator.kt    # Pure stereo PCM 16-bit oscillator + ramp envelope
-│   │   └── FrequencyAudioEngine.kt    # AudioTrack playback, 432/528/6Hz binaural, AudioFocus
-│   ├── common/
-│   │   ├── AppResult.kt
-│   │   └── TimeAndDate.kt             # Locale-safe DateUtils + TimeProvider
+│   │   ├── AudioSampleGenerator.kt    # Stereo PCM 16-bit oscillator + ramp envelope
+│   │   ├── FrequencyAudioEngine.kt    # AudioTrack playback (432/528/6Hz binaural)
+│   │   ├── MindMovieAudioMixer.kt     # Looping music + single-stream VO + ~25% ducking
+│   │   └── VoiceoverRecorder.kt       # MediaRecorder AAC .m4a wrapper
+│   ├── common/                        # AppResult, DateUtils, TimeProvider
 │   ├── database/
-│   │   ├── ReverieDatabase.kt         # Room v2 (12 entities, schemas 1.json & 2.json)
-│   │   ├── DatabaseMigrations.kt      # Explicit MIGRATION_1_2 preserving existing rows
+│   │   ├── ReverieDatabase.kt         # Room v3 (12 entities, schemas 1/2/3.json)
+│   │   ├── DatabaseMigrations.kt      # Explicit MIGRATION_1_2 and MIGRATION_2_3
 │   │   ├── entity/                    # UserProfile, Ritual*, Vision*, Content entities
-│   │   └── dao/                       # Atomic transactions, drafts, history, affirmations
-│   ├── datastore/
-│   │   └── PreferencesDataSource.kt
-│   ├── designsystem/                  # Theme, Palette, Typography, CelestialIllustrations, 10 components
-│   ├── navigation/
-│   │   ├── ReverieRoutes.kt           # Tabs + 7 hidden-bottom-bar Rituals routes
-│   │   └── ReverieNavHost.kt
-│   ├── notifications/
-│   │   ├── ReminderScheduleCalculator.kt
-│   │   └── RitualReminderScheduler.kt # AlarmManager + RitualReminderReceiver
-│   └── storage/
-│       └── LocalStorageManager.kt
+│   │   └── dao/                       # Atomic transactions & media ref-count queries
+│   ├── datastore/PreferencesDataSource.kt
+│   ├── designsystem/                  # Theme, Palette, Typography, Illustrations, 10 components
+│   ├── media/
+│   │   ├── LocalMediaManager.kt       # Photo/audio importer, EXIF, 1600px/480px JPEGs
+│   │   └── LocalImage.kt              # LruCache + LocalVisionImage composable
+│   ├── navigation/                    # 4 tabs + 7 Rituals + 3 Mind Movie sub-routes
+│   ├── notifications/                 # AlarmManager reminders & receiver
+│   └── storage/LocalStorageManager.kt # vision_media/, thumbs/, audio_recordings/, background_music/
 ├── data/
 │   ├── remote/SyncBoundary.kt         # No-op cloud seam (zero Firebase)
 │   └── repositories/
 │       ├── RepositoryImpls.kt
-│       └── RitualRepositoriesImpl.kt  # RitualRepositoryImpl + AffirmationRepositoryImpl
+│       ├── RitualRepositoriesImpl.kt
+│       └── VisionBoardRepositoryImpl.kt # Full CRUD, duplicate, reorder, ref-counted cleanup
 ├── domain/
-│   ├── models/
-│   │   ├── Models.kt
-│   │   └── RitualModels.kt            # RitualType, SessionStatus, DayOfWeekMask, sessionPlans()
+│   ├── models/                        # Models, RitualModels, VisionModels
 │   ├── repositories/Repositories.kt
-│   └── usecases/
-│       ├── UseCases.kt
-│       └── RitualUseCases.kt          # Progress/Streak calculators, Validator, Seeders, CRUD
+│   └── usecases/                      # UseCases, RitualUseCases
 └── features/
-    ├── onboarding/                    # Milestone 1 (unchanged)
-    ├── rituals/
-    │   ├── RitualsScreen.kt           # Collage-matched dashboard (greeting, peach card, ring + streak)
-    │   ├── RitualsViewModel.kt
-    │   ├── focus/                     # Obsidian #111116 369 / Scripting Focus Mode
-    │   ├── builder/                   # Custom Ritual Builder (55x5, 33x3, 5x1, 369 templates)
-    │   ├── history/                   # Manage rituals + completed session & repetition history
-    │   ├── affirmations/              # Swipeable HorizontalPager flip cards + favorites + CRUD
-    │   ├── breathing/                 # 4-4-6 monotonic elapsedRealtime breathing timer
-    │   ├── audio/                     # Frequency Sound Studio (432 Hz, 528 Hz, 6 Hz binaural)
-    │   └── reminders/                 # Per-ritual/session reminders & runtime permission UI
-    ├── mindmovie/                     # Milestone 1 placeholder
+    ├── onboarding/                    # Milestone 1
+    ├── rituals/                       # Milestone 2 (Dashboard, focus, builder, history, affirmations, breathing, audio, reminders)
+    ├── mindmovie/                     # Milestone 3
+    │   ├── MindMovieScreen.kt         # Collage-matched asymmetric gallery + CREATE BOARD
+    │   ├── MindMovieViewModel.kt
+    │   ├── board/                     # BoardDetailScreen (multi-photo picker, drag-reorder, music)
+    │   ├── editor/                    # SlideEditorScreen (collage-matched, mic, 4/6/8/12/15s, filmstrip)
+    │   └── player/                    # Fullscreen Ken Burns player + MindMovieTimeline + ExportCapability
     ├── journal/                       # Milestone 1 placeholder
     ├── timecapsule/                   # Milestone 1 placeholder
-    └── settings/                      # Milestone 1 guest profile & DataStore preferences
+    └── settings/                      # Milestone 1 preferences
 ```
 
 ---
 
-## 4. Room Database Schema (Version 2)
+## 4. Room Database Schema (Version 3)
 
-Exported schemas:
-- [`1.json`](app/schemas/com.reverie.app.core.database.ReverieDatabase/1.json) (26 KB)
-- [`2.json`](app/schemas/com.reverie.app.core.database.ReverieDatabase/2.json) (30 KB)
+Exported schemas: [`1.json`](app/schemas/com.reverie.app.core.database.ReverieDatabase/1.json) (26 KB), [`2.json`](app/schemas/com.reverie.app.core.database.ReverieDatabase/2.json) (30 KB), [`3.json`](app/schemas/com.reverie.app.core.database.ReverieDatabase/3.json) (32 KB).
 
-`MIGRATION_1_2` adds backward-compatible columns with defaults to:
-- `rituals`: `ritualType`, `promptText`, `affirmationText`, `repetitionsPerSession`, `sessionsPerDay`, `sessionNamesCsv`, `sessionRepetitionsCsv`, `scheduleDaysMask`, `reminderEnabled`, `reminderTimesCsv`, `startDateIso`, `endDateIso`
-- `ritual_sessions`: `sessionIndex`, `sessionName`, `targetRepetitions`, `completedRepetitions`, `affirmationSnapshot`, `draftText`, `updatedAtEpochMs`
-- `ritual_entries`: `repetitionNumber`
+`MIGRATION_2_3` adds:
+- `vision_boards`: `backgroundMusicPath`, `backgroundMusicTitle`, `backgroundMusicEnabled`, `backgroundMusicVolume`, `repeatEnabled`
+- `vision_slides`: `thumbnailPath`, `durationSeconds` (default `8`), `voiceoverRecordingId`, `updatedAtEpochMs`
 
-Default seeding (executed once via `EnsureDefaultRitualDataUseCase`):
-- Seeds the **369 Scripting** template (`Morning 3×`, `Afternoon 6×`, `Night 9×`) with **zero** completed sessions and **zero** streak.
-- Seeds 8 curated affirmations (non-favorite, non-custom) for immediate swipeable card use.
+Reference-counted cleanup in `VisionBoardRepositoryImpl` ensures image, thumbnail, voiceover, and background music files are deleted from app-private storage **only when zero rows across all boards/slides/recordings still reference them** (protecting duplicated boards).
 
 ---
 
-## 5. Build & Test Status
+## 5. MP4 Export Limitation (Honest Boundary)
 
-- **Debug Build (`assembleDebug`):** PASS (`app/build/outputs/apk/debug/app-debug.apk`, 18 MB, 0 Kotlin warnings).
-- **Unit & Robolectric Persistence Tests (`testDebugUnitTest`):** **26/26 PASSED** (0 failures, 0 skipped):
+`MindMovieExportCapability.IS_AVAILABLE` is intentionally `false`. Synchronized MP4 export (`MediaCodec` + `MediaMuxer` H.264/AAC with Canvas affirmation overlays, variable slide durations, and ducked audio mixing) requires OEM hardware encoder verification across real devices not available in this headless build environment. No fake export button is exposed; the overflow menu shows a clear explanation dialog instead.
+
+---
+
+## 6. Build & Test Status
+
+- **Debug Build (`assembleDebug`):** PASS (`app/build/outputs/apk/debug/app-debug.apk`, `18,927,334 bytes`, SHA-256 `44a74f450721cf72bcbcad00b588292070d7ea5043c0c5b86cd6d5997d631c79`, `apksigner` verified, 0 Kotlin warnings).
+- **Unit & Robolectric Persistence Tests (`testDebugUnitTest`):** **35/35 PASSED** (0 failures, 0 errors, 0 skipped):
   - `CoreDomainAndNavigationTest` (7/7)
   - `OnboardingAndRitualsViewModelTest` (3/3)
   - `PersistenceVerificationTest` (2/2)
   - `Milestone2RitualsTest` (9/9)
-  - `Milestone2PersistenceTest` (5/5 — including draft auto-save/recovery, atomic completion, reminders scheduling/cancellation, affirmations CRUD, explicit `MIGRATION_1_2`, and `FrequencyAudioEngine` focus interruption handling)
-- **Android Lint (`lintDebug`):** PASS (0 errors; `ConstantLocale` fixed in Milestone 2; only version update hints and unused launch colors remain).
+  - `Milestone2PersistenceTest` (5/5)
+  - `Milestone3MindMovieTest` (6/6)
+  - `Milestone3PersistenceTest` (3/3)
+- **Android Lint (`lintDebug`):** PASS (0 errors).
 
 ---
 
-## 6. Pending Features (Future Milestones)
+## 7. Pending Features (Future Milestones)
 
-- **Milestone 3 (Mind Movie):** Vision board CRUD, local image picking via `LocalStorageManager`, slide editor, duration controls, optional voiceover, fullscreen slideshow playback.
 - **Milestone 4 (Journal):** Four-category writing editor, mood tags, voice notes, monthly pattern visualization.
 - **Milestone 5 (Time Capsule):** Sealed letter composer, unlock date scheduler, wax-seal reveal animation, reply threads.
-- **Platform Polish:** Optional custom serif/sans font files in `res/font/`, `BOOT_COMPLETED` receiver to reschedule alarms after device reboot, Compose UI instrumentation tests on an emulator/device, optional cloud sync behind `SyncBoundary`.
+- **Future Enhancements:** Real MP4 export verified on physical devices, `BOOT_COMPLETED` alarm reschedule receiver, optional custom fonts in `res/font/`, Compose UI instrumentation tests on emulator/device.

@@ -11,9 +11,14 @@ data class VisionBoardEntity(
     val title: String,
     val description: String = "",
     val coverImagePath: String? = null,
-    val slideDurationSeconds: Int = 5,
+    val slideDurationSeconds: Int = 8,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
+    val backgroundMusicPath: String? = null,
+    val backgroundMusicTitle: String = "",
+    val backgroundMusicEnabled: Boolean = false,
+    val backgroundMusicVolume: Float = 0.6f,
+    val repeatEnabled: Boolean = false,
 )
 
 @Entity(
@@ -36,4 +41,8 @@ data class VisionSlideEntity(
     val affirmationText: String = "",
     val sortOrder: Int = 0,
     val createdAtEpochMs: Long,
+    val thumbnailPath: String? = null,
+    val durationSeconds: Int = 8,
+    val voiceoverRecordingId: Long? = null,
+    val updatedAtEpochMs: Long = 0L,
 )

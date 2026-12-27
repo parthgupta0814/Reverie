@@ -1,6 +1,7 @@
 package com.reverie.app.domain.repositories
 
 import com.reverie.app.domain.models.Affirmation
+import com.reverie.app.domain.models.AudioRecording
 import com.reverie.app.domain.models.DailyProgress
 import com.reverie.app.domain.models.FutureCapsule
 import com.reverie.app.domain.models.JournalEntry
@@ -13,6 +14,8 @@ import com.reverie.app.domain.models.ThemeMode
 import com.reverie.app.domain.models.UserPreferences
 import com.reverie.app.domain.models.UserProfile
 import com.reverie.app.domain.models.VisionBoard
+import com.reverie.app.domain.models.VisionBoardDetail
+import com.reverie.app.domain.models.VisionSlide
 import kotlinx.coroutines.flow.Flow
 
 interface UserProfileRepository {
@@ -93,6 +96,42 @@ interface AffirmationRepository {
 
 interface VisionBoardRepository {
     fun observeBoards(): Flow<List<VisionBoard>>
+    fun observeBoardDetail(boardId: Long): Flow<VisionBoardDetail?>
+    suspend fun getBoardById(boardId: Long): VisionBoard?
+    suspend fun createBoard(title: String, description: String): Long
+    suspend fun updateBoard(board: VisionBoard)
+    suspend fun duplicateBoard(boardId: Long): Long?
+    suspend fun deleteBoard(boardId: Long)
+    suspend fun updateBoardMusic(
+        boardId: Long,
+        musicPath: String?,
+        musicTitle: String,
+        enabled: Boolean,
+        volume: Float,
+    )
+    suspend fun updateBoardRepeat(boardId: Long, repeatEnabled: Boolean)
+
+    suspend fun addSlide(
+        boardId: Long,
+        imagePath: String?,
+        thumbnailPath: String?,
+        affirmationText: String = "",
+        durationSeconds: Int = 8,
+    ): Long
+    suspend fun updateSlide(
+        slideId: Long,
+        imagePath: String?,
+        thumbnailPath: String?,
+        affirmationText: String,
+        caption: String,
+        durationSeconds: Int,
+    )
+    suspend fun reorderSlides(boardId: Long, orderedSlideIds: List<Long>)
+    suspend fun deleteSlide(slideId: Long)
+
+    suspend fun attachVoiceover(slideId: Long, filePath: String, durationMs: Long, title: String = "Voiceover"): AudioRecording
+    suspend fun deleteVoiceover(slideId: Long)
+    suspend fun getRecordingById(recordingId: Long): AudioRecording?
 }
 
 interface JournalRepository {

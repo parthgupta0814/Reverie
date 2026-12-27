@@ -38,5 +38,22 @@ object DatabaseMigrations {
         }
     }
 
-    val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+    val MIGRATION_2_3 = object : Migration(2, 3) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            // vision_boards v3 columns
+            db.execSQL("ALTER TABLE vision_boards ADD COLUMN backgroundMusicPath TEXT")
+            db.execSQL("ALTER TABLE vision_boards ADD COLUMN backgroundMusicTitle TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE vision_boards ADD COLUMN backgroundMusicEnabled INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE vision_boards ADD COLUMN backgroundMusicVolume REAL NOT NULL DEFAULT 0.6")
+            db.execSQL("ALTER TABLE vision_boards ADD COLUMN repeatEnabled INTEGER NOT NULL DEFAULT 0")
+
+            // vision_slides v3 columns
+            db.execSQL("ALTER TABLE vision_slides ADD COLUMN thumbnailPath TEXT")
+            db.execSQL("ALTER TABLE vision_slides ADD COLUMN durationSeconds INTEGER NOT NULL DEFAULT 8")
+            db.execSQL("ALTER TABLE vision_slides ADD COLUMN voiceoverRecordingId INTEGER")
+            db.execSQL("ALTER TABLE vision_slides ADD COLUMN updatedAtEpochMs INTEGER NOT NULL DEFAULT 0")
+        }
+    }
+
+    val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 }

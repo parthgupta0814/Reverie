@@ -1,0 +1,43 @@
+package com.reverie.app.domain.models
+
+val SLIDE_DURATION_OPTIONS: List<Int> = listOf(4, 6, 8, 12, 15)
+
+data class VisionSlide(
+    val id: Long,
+    val boardId: Long,
+    val imagePath: String?,
+    val thumbnailPath: String?,
+    val caption: String,
+    val affirmationText: String,
+    val sortOrder: Int,
+    val durationSeconds: Int = 8,
+    val voiceoverRecordingId: Long? = null,
+    val createdAtEpochMs: Long = 0L,
+    val updatedAtEpochMs: Long = 0L,
+)
+
+data class AudioRecording(
+    val id: Long,
+    val filePath: String,
+    val durationMs: Long,
+    val title: String,
+    val linkedEntityType: String,
+    val linkedEntityId: Long,
+    val createdAtEpochMs: Long,
+) {
+    companion object {
+        const val LINKED_TYPE_VISION_SLIDE = "VISION_SLIDE"
+    }
+}
+
+data class MindMovieSlideItem(
+    val slide: VisionSlide,
+    val voiceover: AudioRecording? = null,
+)
+
+data class VisionBoardDetail(
+    val board: VisionBoard,
+    val slides: List<MindMovieSlideItem>,
+) {
+    val totalDurationSeconds: Int get() = slides.sumOf { it.slide.durationSeconds.coerceAtLeast(1) }
+}

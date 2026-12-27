@@ -88,6 +88,18 @@ interface AudioRecordingDao {
     )
     fun observeForEntity(entityType: String, entityId: Long): Flow<List<AudioRecordingEntity>>
 
+    @Query("SELECT * FROM audio_recordings WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): AudioRecordingEntity?
+
+    @Query("SELECT * FROM audio_recordings WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<AudioRecordingEntity>
+
+    @Query("SELECT COUNT(*) FROM audio_recordings WHERE filePath = :path")
+    suspend fun countUsingFilePath(path: String): Int
+
+    @Query("DELETE FROM audio_recordings WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
     @Upsert
     suspend fun upsert(recording: AudioRecordingEntity): Long
 

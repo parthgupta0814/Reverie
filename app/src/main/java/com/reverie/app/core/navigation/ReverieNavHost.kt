@@ -25,6 +25,9 @@ import androidx.navigation.navArgument
 import com.reverie.app.core.designsystem.components.BottomNavigationBar
 import com.reverie.app.features.journal.JournalRoute
 import com.reverie.app.features.mindmovie.MindMovieRoute
+import com.reverie.app.features.mindmovie.board.BoardDetailRoute
+import com.reverie.app.features.mindmovie.editor.SlideEditorRoute
+import com.reverie.app.features.mindmovie.player.MindMoviePlayerRoute
 import com.reverie.app.features.onboarding.OnboardingRoute
 import com.reverie.app.features.rituals.RitualsRoute
 import com.reverie.app.features.rituals.affirmations.AffirmationsRoute
@@ -130,7 +133,16 @@ fun ReverieApp(
                             onOpenReminders = { navController.navigate(ReverieRoutes.RITUAL_REMINDERS) },
                         )
                     }
-                    composable(ReverieRoutes.MIND_MOVIE) { MindMovieRoute() }
+                    composable(ReverieRoutes.MIND_MOVIE) {
+                        MindMovieRoute(
+                            onOpenBoard = { boardId ->
+                                navController.navigate(ReverieRoutes.mindMovieBoardRoute(boardId))
+                            },
+                            onPlayBoard = { boardId ->
+                                navController.navigate(ReverieRoutes.mindMoviePlayRoute(boardId))
+                            },
+                        )
+                    }
                     composable(ReverieRoutes.JOURNAL) { JournalRoute() }
                     composable(ReverieRoutes.TIME_CAPSULE) { TimeCapsuleRoute() }
                     composable(ReverieRoutes.SETTINGS) {
@@ -184,6 +196,48 @@ fun ReverieApp(
                             onBack = { navController.popBackStack() },
                             onEditRitual = { id -> navController.navigate(ReverieRoutes.ritualBuilderRoute(id)) },
                         )
+                    }
+
+                    // Milestone 3 Mind Movie full-screen destinations (bottom bar hidden)
+                    composable(
+                        route = ReverieRoutes.MIND_MOVIE_BOARD,
+                        arguments = listOf(navArgument("boardId") { type = NavType.LongType }),
+                    ) {
+                        BoardDetailRoute(
+                            onBack = { navController.popBackStack() },
+                            onOpenSlideEditor = { boardId, slideId ->
+                                navController.navigate(ReverieRoutes.mindMovieSlideRoute(boardId, slideId))
+                            },
+                            onPlayBoard = { boardId ->
+                                navController.navigate(ReverieRoutes.mindMoviePlayRoute(boardId))
+                            },
+                        )
+                    }
+                    composable(
+                        route = ReverieRoutes.MIND_MOVIE_SLIDE,
+                        arguments = listOf(
+                            navArgument("boardId") { type = NavType.LongType },
+                            navArgument("slideId") { type = NavType.LongType },
+                        ),
+                    ) {
+                        SlideEditorRoute(
+                            onBack = { navController.popBackStack() },
+                            onPreviewFullscreen = { boardId, startIndex ->
+                                navController.navigate(ReverieRoutes.mindMoviePlayRoute(boardId, startIndex))
+                            },
+                        )
+                    }
+                    composable(
+                        route = ReverieRoutes.MIND_MOVIE_PLAY,
+                        arguments = listOf(
+                            navArgument("boardId") { type = NavType.LongType },
+                            navArgument("startIndex") {
+                                type = NavType.IntType
+                                defaultValue = 0
+                            },
+                        ),
+                    ) {
+                        MindMoviePlayerRoute(onExit = { navController.popBackStack() })
                     }
                 }
             }

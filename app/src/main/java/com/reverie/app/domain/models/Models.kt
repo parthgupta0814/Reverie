@@ -151,6 +151,14 @@ data class VisionBoard(
     val description: String,
     val coverImagePath: String?,
     val slideDurationSeconds: Int,
+    val backgroundMusicPath: String? = null,
+    val backgroundMusicTitle: String = "",
+    val backgroundMusicEnabled: Boolean = false,
+    val backgroundMusicVolume: Float = 0.6f,
+    val repeatEnabled: Boolean = false,
+    val slideCount: Int = 0,
+    val createdAtEpochMs: Long = 0L,
+    val updatedAtEpochMs: Long = 0L,
 )
 
 data class JournalEntry(

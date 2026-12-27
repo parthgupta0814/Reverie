@@ -147,3 +147,60 @@
 ### 5. Next Steps (Milestone 3)
 1. Install `app-debug.apk` on a physical Android device or emulator to test 369 Focus Mode recovery across process death, `432/528/6 Hz` audio playback with headphones, 4-4-6 breathing timer accuracy across backgrounding, notification permissions/delivery, and visual alignment against the collage.
 2. When approved, begin **Milestone 3: Mind Movie** (vision board CRUD, local image picker via `LocalStorageManager`, slide editor, duration pills, optional voiceover, and fullscreen playback).
+
+---
+
+## Milestone 3: Vision Boards and Cinematic Mind Movie System
+
+**Date:** 2026-12-27  
+**Status:** Complete — Ready for Review (Stopped before Journal / Milestone 4 as requested)
+
+### 1. Reference Inspection
+- Aligned **Mind Movie Gallery** (`MindMovieScreen.kt`) and **Slide Editor** (`SlideEditorScreen.kt`) to the bottom-row reference screens in `Celestial_Reflection_App_UI_Collage.png`: asymmetric editorial board cards (`2-column` row + wide featured card), cream footers with slide count & chevron, `+ CREATE BOARD` black pill CTA, rounded image preview with fullscreen button, affirmation input, centered black circular microphone button flanked by delicate waveform lines, `4s / 6s / 8s / 12s / 15s` duration pill chips, horizontal thumbnail filmstrip, and `SAVE SLIDE` black pill button.
+
+### 2. Implemented Changes
+
+#### Room Schema v3 & Reference-Counted Storage
+- Extended `VisionBoardEntity` and `VisionSlideEntity` with background music, repeat, thumbnail, duration (`4..15s`), voiceover link, and updated timestamps.
+- Added explicit `DatabaseMigrations.MIGRATION_2_3` and bumped `ReverieDatabase` to version `3` (exported `3.json`, 32 KB).
+- Expanded `VisionBoardDao`, `VisionSlideDao` (including `@Transaction reorderSlides`), and `AudioRecordingDao` with reference-count queries.
+- Implemented `VisionBoardRepositoryImpl.kt` supporting multiple boards, CRUD, duplicate board (safely sharing stored files), slide reordering, voiceover attach/delete, background music config, and **reference-counted private file cleanup**.
+- Expanded `LocalStorageManager.kt` with `vision_media/thumbs/` and `background_music/` directories plus safe delete helper.
+- Added `RECORD_AUDIO` permission to `AndroidManifest.xml`.
+
+#### Media Import, Caching, Audio Mixing & Recording
+- Implemented `LocalMediaManager.kt` using Android Photo Picker & SAF `OpenDocument`: copies images to app-private storage, applies EXIF orientation, decodes with `RGB_565` & power-of-2 `inSampleSize` (max `1600px` full, `480px` thumb), and copies local background audio files reading duration via `MediaMetadataRetriever`.
+- Implemented `LocalBitmapCache` (`LruCache` bounded to 1/8th heap, capped at 48 MB) and `LocalVisionImage` composable using `remember` + `LaunchedEffect` (resolved Compose Lint `ProduceStateDoesNotAssignValue` error).
+- Implemented `MindMovieAudioMixer.kt` and pure `DuckingCurveCalculator` for looping local background music and non-overlapping single-stream voiceovers, gradually ducking music to `~25%` when voiceover plays and restoring afterward, with `AudioFocusRequest` handling and safe resource release.
+- Implemented `VoiceoverRecorder.kt` using native `MediaRecorder` (`MPEG_4` / `AAC`, `64 kbps`, `44.1 kHz`) with API 31+ constructor support, monotonic timer, interruption cancellation, and orphan file cleanup.
+
+#### Mind Movie UI & Player (`features/mindmovie/`)
+- **Mind Movie Gallery (`MindMovieScreen.kt`):** Asymmetric board cards, overflow menu (Play, Edit, Duplicate, Delete), empty state, and `+ CREATE BOARD` CTA.
+- **Board Detail (`BoardDetailScreen.kt` — bottom bar hidden):** Multi-select Photo Picker, add blank slide, long-press drag-and-drop slide reordering + accessible move up/down buttons, background music panel (select/preview/remove/volume/toggle), repeat toggle, edit/duplicate/delete board, and honest MP4 export status dialog.
+- **Slide Editor (`SlideEditorScreen.kt` — bottom bar hidden):** Collage-matched layout with tap-to-replace image, fullscreen preview button (jumps straight into player at that slide), affirmation input, centered mic button with animated subtle waveform lines, recording timer, runtime `RECORD_AUDIO` permission handling, preview/remove voiceover, `4s/6s/8s/12s/15s` duration pills, horizontal filmstrip switcher with `+` add tile, and `SAVE SLIDE` button.
+- **Cinematic Fullscreen Player (`player/` — bottom bar hidden):** Immersive system bars hidden, `FLAG_KEEP_SCREEN_ON`, crossfade transitions, slow alternating Ken Burns zoom (`1.0x -> 1.09x`) & pan, fade-in serif affirmation overlay, segmented slide progress bar, tap-to-toggle controls (Play/Pause/Resume, Previous, Next, Skip, Repeat, Exit), lifecycle pause handling, and non-restarting slide timeline (`MindMovieTimelineCalculator`).
+- **MP4 Export Boundary:** `MindMovieExportCapability.IS_AVAILABLE = false` — clearly documented limitation rather than a fake export button.
+
+#### Navigation
+- Added `MIND_MOVIE_BOARD`, `MIND_MOVIE_SLIDE`, and `MIND_MOVIE_PLAY` routes to `ReverieRoutes.kt` and `ReverieNavHost.kt` (bottom bar hidden on all 3).
+
+### 3. Build & Verification Results
+- **`gradle assembleDebug --no-daemon`:** PASS (`app-debug.apk`, `18,927,334 bytes`, SHA-256 `44a74f450721cf72bcbcad00b588292070d7ea5043c0c5b86cd6d5997d631c79`, `apksigner` OK, 0 Kotlin warnings, Room schema `3.json` exported).
+- **`gradle testDebugUnitTest --no-daemon`:** **35/35 PASSED** (0 failures, 0 errors, 0 skipped):
+  - `CoreDomainAndNavigationTest` (7/7)
+  - `OnboardingAndRitualsViewModelTest` (3/3)
+  - `PersistenceVerificationTest` (2/2)
+  - `Milestone2RitualsTest` (9/9)
+  - `Milestone2PersistenceTest` (5/5)
+  - `Milestone3MindMovieTest` (6/6): duration options, timeline windows/skip/repeat, ducking curve (~25%), bitmap sampling, hidden bottom bar routes, honest MP4 export capability.
+  - `Milestone3PersistenceTest` (3/3, Robolectric SDK 34): multiple boards/reorder/duplicate + reference-counted file preservation & final cleanup, voiceover/music removal cleanup, and explicit `MIGRATION_2_3` SQL migration test.
+- **`gradle lintDebug --no-daemon`:** PASS (0 errors).
+
+### 4. Known Issues & Limitations
+- **MP4 Export:** Not implemented in Milestone 3 because synchronized native `MediaCodec` + `MediaMuxer` video/audio encoding requires real-device encoder verification not available in this headless environment. Clearly disclosed via `MindMovieExportCapability`.
+- **Hardware QA:** No Android emulator/device or microphone/speakers exist in this VM; Photo Picker UX, drag-and-drop feel, live microphone recording, ~25% background music ducking by ear, and fullscreen Ken Burns smoothness should be verified on a physical device.
+- Journal and Time Capsule remain at their Milestone 1 placeholders by design.
+
+### 5. Next Steps (Milestone 4)
+1. Install the latest `app-debug.apk` from Google Drive on an Android device to test Photo Picker import, slide reordering, voiceover recording, audio ducking, and fullscreen Mind Movie playback.
+2. When approved, begin **Milestone 4: Journal** (four-category writing editor, mood tags, voice notes, and monthly pattern visualization matching the collage).

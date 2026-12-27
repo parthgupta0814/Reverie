@@ -45,6 +45,18 @@ object ReverieRoutes {
     fun ritualHistoryRoute(ritualId: Long): String =
         "ritual_history/$ritualId"
 
+    // Milestone 3 Mind Movie sub-routes (bottom bar hidden)
+    const val MIND_MOVIE_BOARD = "mind_movie_board/{boardId}"
+    const val MIND_MOVIE_SLIDE = "mind_movie_slide/{boardId}/{slideId}"
+    const val MIND_MOVIE_PLAY = "mind_movie_play/{boardId}?startIndex={startIndex}"
+
+    fun mindMovieBoardRoute(boardId: Long): String = "mind_movie_board/$boardId"
+
+    fun mindMovieSlideRoute(boardId: Long, slideId: Long): String = "mind_movie_slide/$boardId/$slideId"
+
+    fun mindMoviePlayRoute(boardId: Long, startIndex: Int = 0): String =
+        "mind_movie_play/$boardId?startIndex=$startIndex"
+
     // Routes where the persistent bottom navigation bar must remain visible.
     val TOP_LEVEL_TAB_ROUTES: Set<String> = setOf(
         RITUALS,

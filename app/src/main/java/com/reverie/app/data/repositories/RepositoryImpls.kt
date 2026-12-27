@@ -3,12 +3,10 @@ package com.reverie.app.data.repositories
 import com.reverie.app.core.database.dao.FutureCapsuleDao
 import com.reverie.app.core.database.dao.JournalEntryDao
 import com.reverie.app.core.database.dao.UserProfileDao
-import com.reverie.app.core.database.dao.VisionBoardDao
 import com.reverie.app.core.database.entity.DailyProgressEntity
 import com.reverie.app.core.database.entity.FutureCapsuleEntity
 import com.reverie.app.core.database.entity.JournalEntryEntity
 import com.reverie.app.core.database.entity.UserProfileEntity
-import com.reverie.app.core.database.entity.VisionBoardEntity
 import com.reverie.app.core.datastore.PreferencesDataSource
 import com.reverie.app.domain.models.DailyProgress
 import com.reverie.app.domain.models.FutureCapsule
@@ -16,12 +14,10 @@ import com.reverie.app.domain.models.JournalEntry
 import com.reverie.app.domain.models.ThemeMode
 import com.reverie.app.domain.models.UserPreferences
 import com.reverie.app.domain.models.UserProfile
-import com.reverie.app.domain.models.VisionBoard
 import com.reverie.app.domain.repositories.JournalRepository
 import com.reverie.app.domain.repositories.PreferencesRepository
 import com.reverie.app.domain.repositories.TimeCapsuleRepository
 import com.reverie.app.domain.repositories.UserProfileRepository
-import com.reverie.app.domain.repositories.VisionBoardRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -52,14 +48,6 @@ fun DailyProgressEntity.toDomain(): DailyProgress = DailyProgress(
     totalRitualsCount = totalRitualsCount,
     intentionText = intentionText,
     mindfulMinutes = mindfulMinutes,
-)
-
-fun VisionBoardEntity.toDomain(): VisionBoard = VisionBoard(
-    id = id,
-    title = title,
-    description = description,
-    coverImagePath = coverImagePath,
-    slideDurationSeconds = slideDurationSeconds,
 )
 
 fun JournalEntryEntity.toDomain(): JournalEntry = JournalEntry(
@@ -142,14 +130,6 @@ class PreferencesRepositoryImpl @Inject constructor(
     override suspend fun resetOnboardingForDebug() {
         preferencesDataSource.setOnboardingCompleted(false)
     }
-}
-
-@Singleton
-class VisionBoardRepositoryImpl @Inject constructor(
-    private val visionBoardDao: VisionBoardDao,
-) : VisionBoardRepository {
-    override fun observeBoards(): Flow<List<VisionBoard>> =
-        visionBoardDao.observeAll().map { list -> list.map { it.toDomain() } }
 }
 
 @Singleton
