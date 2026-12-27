@@ -11,6 +11,8 @@ import com.reverie.app.core.datastore.PreferencesDataSource
 import com.reverie.app.domain.models.DailyProgress
 import com.reverie.app.domain.models.FutureCapsule
 import com.reverie.app.domain.models.JournalEntry
+import com.reverie.app.domain.models.JournalSortOrder
+import com.reverie.app.domain.models.JournalTagCodec
 import com.reverie.app.domain.models.ThemeMode
 import com.reverie.app.domain.models.UserPreferences
 import com.reverie.app.domain.models.UserProfile
@@ -50,15 +52,50 @@ fun DailyProgressEntity.toDomain(): DailyProgress = DailyProgress(
     mindfulMinutes = mindfulMinutes,
 )
 
-fun JournalEntryEntity.toDomain(): JournalEntry = JournalEntry(
-    id = id,
-    category = category,
-    title = title,
-    body = body,
-    moodTag = moodTag,
-    isPinned = isPinned,
-    createdAtEpochMs = createdAtEpochMs,
-)
+fun JournalEntryEntity.toDomain(): JournalEntry {
+    val decodedTags = JournalTagCodec.decode(emotionTagsCsv)
+    val effectiveTags = if (decodedTags.isNotEmpty()) decodedTags else JournalTagCodec.decode(moodTag)
+    return JournalEntry(
+        id = id,
+        category = category,
+        title = title,
+        body = body,
+        moodTag = moodTag ?: effectiveTags.firstOrNull(),
+        angelNumber = angelNumber,
+        wentWellPrompt = wentWellPrompt,
+        tomorrowFocusPrompt = tomorrowFocusPrompt,
+        notes = notes,
+        entryDateIso = entryDateIso,
+        entryTime24h = entryTime24h,
+        emotionTags = effectiveTags,
+        isPinned = isPinned,
+        isDraft = isDraft,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+}
+
+fun JournalEntry.toEntity(): JournalEntryEntity {
+    val encoded = JournalTagCodec.encode(emotionTags)
+    return JournalEntryEntity(
+        id = id,
+        category = category,
+        title = title,
+        body = body,
+        moodTag = emotionTags.firstOrNull() ?: moodTag,
+        angelNumber = angelNumber?.takeIf { it.isNotBlank() },
+        wentWellPrompt = wentWellPrompt,
+        tomorrowFocusPrompt = tomorrowFocusPrompt,
+        notes = notes,
+        entryDateIso = entryDateIso,
+        entryTime24h = entryTime24h,
+        emotionTagsCsv = encoded,
+        isPinned = isPinned,
+        isDraft = isDraft,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+}
 
 fun FutureCapsuleEntity.toDomain(): FutureCapsule = FutureCapsule(
     id = id,
@@ -153,8 +190,44 @@ class JournalRepositoryImpl @Inject constructor(
     override fun observeEntries(): Flow<List<JournalEntry>> =
         journalEntryDao.observeAll().map { list -> list.map { it.toDomain() } }
 
+    override fun observeDrafts(): Flow<List<JournalEntry>> =
+        journalEntryDao.observeDrafts().map { list -> list.map { it.toDomain() } }
+
     override fun observeEntriesByCategory(category: String): Flow<List<JournalEntry>> =
         journalEntryDao.observeByCategory(category).map { list -> list.map { it.toDomain() } }
+
+    override fun observeEntriesByDate(dateIso: String): Flow<List<JournalEntry>> =
+        journalEntryDao.observeByDate(dateIso).map { list -> list.map { it.toDomain() } }
+
+    override fun observeEntriesInRange(startDateIso: String, endDateIso: String): Flow<List<JournalEntry>> =
+        journalEntryDao.observeByDateRange(startDateIso, endDateIso).map { list -> list.map { it.toDomain() } }
+
+    override fun searchEntries(
+        query: String,
+        categoryId: String?,
+        emotionId: String?,
+        dateIso: String?,
+        sortOrder: JournalSortOrder,
+    ): Flow<List<JournalEntry>> = journalEntryDao.searchFiltered(
+        query = query.trim(),
+        category = categoryId?.takeIf { it.isNotBlank() },
+        emotion = emotionId?.takeIf { it.isNotBlank() },
+        dateIso = dateIso?.takeIf { it.isNotBlank() },
+        sortNewest = sortOrder == JournalSortOrder.NEWEST,
+    ).map { list -> list.map { it.toDomain() } }
+
+    override suspend fun getEntryById(id: Long): JournalEntry? =
+        journalEntryDao.getById(id)?.toDomain()
+
+    override suspend fun findDraftForCategoryAndDate(category: String, dateIso: String): JournalEntry? =
+        journalEntryDao.findDraftForCategoryAndDate(category, dateIso)?.toDomain()
+
+    override suspend fun upsertEntry(entry: JournalEntry): Long =
+        journalEntryDao.upsert(entry.toEntity())
+
+    override suspend fun deleteEntryById(id: Long) {
+        journalEntryDao.deleteById(id)
+    }
 }
 
 @Singleton

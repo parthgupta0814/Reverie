@@ -15,14 +15,84 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface JournalEntryDao {
-    @Query("SELECT * FROM journal_entries ORDER BY isPinned DESC, createdAtEpochMs DESC")
+    @Query(
+        "SELECT * FROM journal_entries " +
+            "WHERE isDraft = 0 " +
+            "ORDER BY isPinned DESC, entryDateIso DESC, entryTime24h DESC, createdAtEpochMs DESC",
+    )
     fun observeAll(): Flow<List<JournalEntryEntity>>
 
-    @Query("SELECT * FROM journal_entries WHERE category = :category ORDER BY createdAtEpochMs DESC")
+    @Query(
+        "SELECT * FROM journal_entries " +
+            "WHERE isDraft = 1 " +
+            "ORDER BY updatedAtEpochMs DESC",
+    )
+    fun observeDrafts(): Flow<List<JournalEntryEntity>>
+
+    @Query(
+        "SELECT * FROM journal_entries " +
+            "WHERE isDraft = 0 AND category = :category " +
+            "ORDER BY isPinned DESC, entryDateIso DESC, entryTime24h DESC, createdAtEpochMs DESC",
+    )
     fun observeByCategory(category: String): Flow<List<JournalEntryEntity>>
+
+    @Query(
+        "SELECT * FROM journal_entries " +
+            "WHERE isDraft = 0 AND entryDateIso = :dateIso " +
+            "ORDER BY entryTime24h DESC, createdAtEpochMs DESC",
+    )
+    fun observeByDate(dateIso: String): Flow<List<JournalEntryEntity>>
+
+    @Query(
+        "SELECT * FROM journal_entries " +
+            "WHERE isDraft = 0 AND entryDateIso BETWEEN :startDateIso AND :endDateIso " +
+            "ORDER BY entryDateIso DESC, entryTime24h DESC, createdAtEpochMs DESC",
+    )
+    fun observeByDateRange(startDateIso: String, endDateIso: String): Flow<List<JournalEntryEntity>>
+
+    @Query(
+        "SELECT * FROM journal_entries " +
+            "WHERE isDraft = 0 " +
+            "AND (:category IS NULL OR category = :category) " +
+            "AND (:dateIso IS NULL OR entryDateIso = :dateIso) " +
+            "AND (:emotion IS NULL OR (',' || emotionTagsCsv || ',') LIKE ('%,' || :emotion || ',%')) " +
+            "AND (:query = '' OR title LIKE ('%' || :query || '%') " +
+            "OR body LIKE ('%' || :query || '%') " +
+            "OR notes LIKE ('%' || :query || '%') " +
+            "OR wentWellPrompt LIKE ('%' || :query || '%') " +
+            "OR tomorrowFocusPrompt LIKE ('%' || :query || '%') " +
+            "OR COALESCE(angelNumber, '') LIKE ('%' || :query || '%')) " +
+            "ORDER BY " +
+            "CASE WHEN :sortNewest = 1 THEN entryDateIso END DESC, " +
+            "CASE WHEN :sortNewest = 1 THEN entryTime24h END DESC, " +
+            "CASE WHEN :sortNewest = 1 THEN createdAtEpochMs END DESC, " +
+            "CASE WHEN :sortNewest = 0 THEN entryDateIso END ASC, " +
+            "CASE WHEN :sortNewest = 0 THEN entryTime24h END ASC, " +
+            "CASE WHEN :sortNewest = 0 THEN createdAtEpochMs END ASC",
+    )
+    fun searchFiltered(
+        query: String,
+        category: String?,
+        emotion: String?,
+        dateIso: String?,
+        sortNewest: Boolean,
+    ): Flow<List<JournalEntryEntity>>
+
+    @Query("SELECT * FROM journal_entries WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): JournalEntryEntity?
+
+    @Query(
+        "SELECT * FROM journal_entries " +
+            "WHERE isDraft = 1 AND category = :category AND entryDateIso = :dateIso " +
+            "ORDER BY updatedAtEpochMs DESC LIMIT 1",
+    )
+    suspend fun findDraftForCategoryAndDate(category: String, dateIso: String): JournalEntryEntity?
 
     @Upsert
     suspend fun upsert(entry: JournalEntryEntity): Long
+
+    @Query("DELETE FROM journal_entries WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Delete
     suspend fun delete(entry: JournalEntryEntity)

@@ -60,6 +60,26 @@ object ReverieRoutes {
         orientation: String = "LANDSCAPE",
     ): String = "mind_movie_play/$boardId?startIndex=$startIndex&orientation=$orientation"
 
+    // Milestone 4 Journal sub-routes (bottom bar hidden)
+    const val JOURNAL_EDITOR =
+        "journal_editor?entryId={entryId}&category={category}&dateIso={dateIso}&angelNumber={angelNumber}"
+    const val JOURNAL_SEARCH = "journal_search?category={category}&dateIso={dateIso}"
+    const val JOURNAL_CALENDAR = "journal_calendar"
+    const val JOURNAL_INSIGHTS = "journal_insights"
+
+    fun journalEditorRoute(
+        entryId: Long = -1L,
+        category: String = "",
+        dateIso: String = "",
+        angelNumber: String = "",
+    ): String =
+        "journal_editor?entryId=$entryId&category=$category&dateIso=$dateIso&angelNumber=$angelNumber"
+
+    fun journalSearchRoute(
+        category: String = "",
+        dateIso: String = "",
+    ): String = "journal_search?category=$category&dateIso=$dateIso"
+
     // Routes where the persistent bottom navigation bar must remain visible.
     val TOP_LEVEL_TAB_ROUTES: Set<String> = setOf(
         RITUALS,

@@ -59,26 +59,39 @@ enum class JournalCategory(
     val title: String,
     val subtitle: String,
 ) {
-    GRATITUDE(
-        id = "gratitude",
-        title = "Gratitude",
-        subtitle = "Notice quiet moments worth keeping",
+    ANGEL_NUMBERS(
+        id = "angel_numbers",
+        title = "Angel Numbers",
+        subtitle = "Note repeating numbers and personal meaning",
     ),
-    REFLECTION(
-        id = "reflection",
-        title = "Daily Reflection",
-        subtitle = "Check in with your mind and energy",
+    COINCIDENCES(
+        id = "coincidences",
+        title = "Coincidences",
+        subtitle = "Record unexpected moments worth remembering",
     ),
-    MANIFESTATION(
-        id = "manifestation",
-        title = "Manifestation",
-        subtitle = "Write as your future self already lives it",
+    MEANINGFUL_MOMENTS(
+        id = "meaningful_moments",
+        title = "Meaningful Moments",
+        subtitle = "Keep experiences that stayed with you",
     ),
-    FREE_WRITE(
-        id = "free_write",
-        title = "Free Write",
-        subtitle = "Unstructured space for clear thought",
+    DAILY_REFLECTIONS(
+        id = "daily_reflections",
+        title = "Daily Reflections",
+        subtitle = "Check in with today and set tomorrow's focus",
     ),
+    ;
+
+    companion object {
+        fun fromId(id: String?): JournalCategory = fromIdOrNull(id) ?: DAILY_REFLECTIONS
+
+        fun fromIdOrNull(id: String?): JournalCategory? = when (id?.lowercase()) {
+            ANGEL_NUMBERS.id, "manifestation" -> ANGEL_NUMBERS
+            COINCIDENCES.id, "free_write" -> COINCIDENCES
+            MEANINGFUL_MOMENTS.id, "gratitude" -> MEANINGFUL_MOMENTS
+            DAILY_REFLECTIONS.id, "reflection" -> DAILY_REFLECTIONS
+            else -> null
+        }
+    }
 }
 
 data class UserProfile(
@@ -166,14 +179,53 @@ data class VisionBoard(
 )
 
 data class JournalEntry(
-    val id: Long,
+    val id: Long = 0L,
     val category: String,
-    val title: String,
-    val body: String,
-    val moodTag: String?,
-    val isPinned: Boolean,
-    val createdAtEpochMs: Long,
-)
+    val title: String = "",
+    val body: String = "",
+    val moodTag: String? = null,
+    val angelNumber: String? = null,
+    val wentWellPrompt: String = "",
+    val tomorrowFocusPrompt: String = "",
+    val notes: String = "",
+    val entryDateIso: String = "",
+    val entryTime24h: String = "09:00",
+    val emotionTags: List<String> = emptyList(),
+    val isPinned: Boolean = false,
+    val isDraft: Boolean = false,
+    val createdAtEpochMs: Long = 0L,
+    val updatedAtEpochMs: Long = 0L,
+) {
+    fun parsedDate(): java.time.LocalDate? =
+        entryDateIso.takeIf { it.isNotBlank() }?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+
+    fun resolvedEmotions(): List<JournalEmotion> {
+        val fromList = emotionTags.mapNotNull { JournalEmotion.fromId(it) }
+        if (fromList.isNotEmpty()) return fromList.distinct()
+        return listOfNotNull(JournalEmotion.fromId(moodTag))
+    }
+
+    fun resolvedCategory(): JournalCategory = JournalCategory.fromId(category)
+
+    fun displayTitle(): String {
+        val trimmed = title.trim()
+        if (trimmed.isNotEmpty()) return trimmed
+        if (!angelNumber.isNullOrBlank()) return "Noticed $angelNumber"
+        return resolvedCategory().title
+    }
+
+    fun previewSnippet(): String {
+        val primary = body.trim()
+        if (primary.isNotEmpty()) return primary
+        val well = wentWellPrompt.trim()
+        if (well.isNotEmpty()) return well
+        val focus = tomorrowFocusPrompt.trim()
+        if (focus.isNotEmpty()) return focus
+        val extra = notes.trim()
+        if (extra.isNotEmpty()) return extra
+        return ""
+    }
+}
 
 data class FutureCapsule(
     val id: Long,

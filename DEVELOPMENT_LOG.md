@@ -268,3 +268,37 @@
 ### 4. Known Limitations
 - Hardware QA on a physical Android device is still recommended for real rotation smoothness, TTS voice timbre/balance, and incoming-call `AudioFocus` interruptions.
 
+---
+
+## Milestone 4: Synchronicity & Reflection Journal
+
+**Date:** 2026-12-27  
+**Status:** Complete — Stopped before Milestone 5 (Time Capsule) as requested
+
+### 1. Data Layer & Room Schema v4
+- Upgraded `JournalCategory` to the four requested spaces (**Angel Numbers**, **Coincidences**, **Meaningful Moments**, **Daily Reflections**) with legacy Milestone 1 id mapping (`fromId`/`fromIdOrNull`).
+- Created `domain/models/JournalModels.kt` containing `JournalEmotion` (6 selectable tags: Grateful, Calm, Excited, Hopeful, Peaceful, Reflective), `JournalSortOrder`, `AngelNumberCatalog` (quick-select `1111`, `222`, `333`, `444`, `555`, `777`, `888` + custom number normalization + optional cultural-belief reflection prompts and explicit non-prediction disclaimer), `JournalTagCodec`, `JournalFilter`, `JournalCalendarCalculator` (exact `YearMonth` leap-year/month-boundary handling), and `JournalAnalyticsCalculator` (strictly factual published-entry summaries).
+- Extended `JournalEntryEntity` with `angelNumber`, `wentWellPrompt`, `tomorrowFocusPrompt`, `notes`, `entryDateIso`, `entryTime24h`, `emotionTagsCsv`, `isDraft`, and indices on `entryDateIso`, `isDraft`, and `angelNumber`.
+- Added `MIGRATION_3_4` in `DatabaseMigrations.kt` (preserving legacy rows and backfilling date, time, and emotion CSV from `moodTag`), bumped `ReverieDatabase.DATABASE_VERSION = 4`, and exported `app/schemas/.../4.json`.
+- Extended `JournalEntryDao` and `JournalRepository` / `JournalRepositoryImpl` with efficient SQL queries for published entries, isolated drafts, date/range fetches, and multi-filter `searchFiltered` (title, body, notes, reflection prompts, angel number, category, exact-boundary emotion tag, date, and newest/oldest sort).
+
+### 2. UI Screens & Navigation (`features/journal/`)
+- **Dashboard (`JournalScreen.kt`, `JournalViewModel.kt`):** Warm editorial layout with subtle celestial accents, quick navigation pills (Search, Calendar, Insights), primary **Add Entry** button, responsive 4-space grid, quick-select Angel Numbers strip (`+ Custom`), unfinished drafts resume banner, and recent entries list.
+- **Entry Editor (`editor/`):** Distraction-free canvas hiding the bottom bar; category switcher; Angel Numbers quick-select + custom input + collapsible optional traditional belief note with disclaimer; Daily Reflections prompts (`"What went well today?"`, `"What is my main focus tomorrow?"`); Coincidences & Meaningful Moments fields; Material 3 Date & Time pickers; multi-select removable emotion tags; pin toggle; debounced auto-saved drafts (`650ms` + `ON_PAUSE` flush) with automatic Daily Reflection draft resumption; delete confirmation dialog.
+- **Search & Filter (`search/`):** Room-backed search query bar, category/emotion/date filter chips, newest/oldest sort toggle, clear filters action, and empty state.
+- **Calendar View (`calendar/`):** Monthly Monday-first grid handling month boundaries and leap years, entry density dot indicators (up to 3), prev/next month controls, Today jump pill, selected date entry list, and quick Add Entry for the selected day.
+- **Monthly Insights (`insights/`):** Month selector displaying only real local published entries (zero invented data): total monthly entries, most frequently recorded angel number, most common emotion, most active journaling day, weekly activity bar chart, category distribution bars, emotion breakdown, and neutral non-causal footnote.
+- Added routes `JOURNAL_EDITOR`, `JOURNAL_SEARCH`, `JOURNAL_CALENDAR`, and `JOURNAL_INSIGHTS` in `ReverieRoutes.kt` / `ReverieNavHost.kt` (bottom bar hidden on all sub-routes).
+
+### 3. Build, Test & Verification Results
+- **`gradle assembleDebug --no-daemon`:** PASS (`19,266,166 bytes`, SHA-256 `91850370a0a31b7ca95a7b5e7cfc8738a332ec5a41acd5f3f082455acd1cd72b`, `apksigner` v2 verified, `unzip -tq` clean, 0 Kotlin warnings).
+- **`gradle lintDebug --no-daemon`:** PASS (`0` errors, `57` warnings).
+- **`gradle testDebugUnitTest --no-daemon`:** **52/52 PASSED** (`0` failures, `0` errors, `0` skipped), including:
+  - `Milestone4JournalTest` (8/8): Angel Numbers catalog & disclaimer, emotion tag codec & dedup, legacy category mapping, leap-year (Feb 2024 29 days) & non-leap-year (Feb 2026 28 days) calendar grids, factual monthly insights excluding drafts & other months, bottom-bar visibility, debounced draft auto-save/resume/publish/delete, and Angel Number validation.
+  - `Milestone4PersistenceTest` (2/2): Full Room v4 CRUD, draft isolation, SQL search/category/emotion/date filtering & newest/oldest sorting, and `MIGRATION_3_4` preserving legacy row data with backfilled dates & tags.
+
+### 4. Known Limitations & Next Steps
+- Time Capsule (Milestone 5) has NOT been started.
+- On-device QA is recommended to confirm DatePicker/TimePicker ergonomics, keyboard scrolling on smaller screens, and smooth transitions alongside earlier Mind Movie/Breathing audio checks.
+
+

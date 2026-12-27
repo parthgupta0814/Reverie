@@ -55,5 +55,31 @@ object DatabaseMigrations {
         }
     }
 
-    val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    val MIGRATION_3_4 = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN angelNumber TEXT")
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN wentWellPrompt TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN tomorrowFocusPrompt TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN entryDateIso TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN entryTime24h TEXT NOT NULL DEFAULT '09:00'")
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN emotionTagsCsv TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE journal_entries ADD COLUMN isDraft INTEGER NOT NULL DEFAULT 0")
+
+            // Backfill existing rows cleanly without losing data
+            db.execSQL(
+                "UPDATE journal_entries SET " +
+                    "entryDateIso = strftime('%Y-%m-%d', createdAtEpochMs / 1000, 'unixepoch', 'localtime'), " +
+                    "entryTime24h = strftime('%H:%M', createdAtEpochMs / 1000, 'unixepoch', 'localtime'), " +
+                    "emotionTagsCsv = COALESCE(moodTag, '') " +
+                    "WHERE entryDateIso = ''",
+            )
+
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_journal_entries_entryDateIso ON journal_entries(entryDateIso)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_journal_entries_isDraft ON journal_entries(isDraft)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_journal_entries_angelNumber ON journal_entries(angelNumber)")
+        }
+    }
+
+    val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 }

@@ -142,7 +142,22 @@ interface VisionBoardRepository {
 
 interface JournalRepository {
     fun observeEntries(): Flow<List<JournalEntry>>
+    fun observeDrafts(): Flow<List<JournalEntry>>
     fun observeEntriesByCategory(category: String): Flow<List<JournalEntry>>
+    fun observeEntriesByDate(dateIso: String): Flow<List<JournalEntry>>
+    fun observeEntriesInRange(startDateIso: String, endDateIso: String): Flow<List<JournalEntry>>
+    fun searchEntries(
+        query: String,
+        categoryId: String?,
+        emotionId: String?,
+        dateIso: String?,
+        sortOrder: com.reverie.app.domain.models.JournalSortOrder,
+    ): Flow<List<JournalEntry>>
+
+    suspend fun getEntryById(id: Long): JournalEntry?
+    suspend fun findDraftForCategoryAndDate(category: String, dateIso: String): JournalEntry?
+    suspend fun upsertEntry(entry: JournalEntry): Long
+    suspend fun deleteEntryById(id: Long)
 }
 
 interface TimeCapsuleRepository {

@@ -24,6 +24,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.reverie.app.core.designsystem.components.BottomNavigationBar
 import com.reverie.app.features.journal.JournalRoute
+import com.reverie.app.features.journal.calendar.JournalCalendarRoute
+import com.reverie.app.features.journal.editor.JournalEditorRoute
+import com.reverie.app.features.journal.insights.JournalInsightsRoute
+import com.reverie.app.features.journal.search.JournalSearchRoute
 import com.reverie.app.features.mindmovie.MindMovieRoute
 import com.reverie.app.features.mindmovie.board.BoardDetailRoute
 import com.reverie.app.features.mindmovie.editor.SlideEditorRoute
@@ -145,7 +149,26 @@ fun ReverieApp(
                             },
                         )
                     }
-                    composable(ReverieRoutes.JOURNAL) { JournalRoute() }
+                    composable(ReverieRoutes.JOURNAL) {
+                        JournalRoute(
+                            onNewEntry = { categoryId, angelNumber ->
+                                navController.navigate(
+                                    ReverieRoutes.journalEditorRoute(
+                                        category = categoryId,
+                                        angelNumber = angelNumber,
+                                    ),
+                                )
+                            },
+                            onEditEntry = { entryId ->
+                                navController.navigate(ReverieRoutes.journalEditorRoute(entryId = entryId))
+                            },
+                            onOpenSearch = { categoryId ->
+                                navController.navigate(ReverieRoutes.journalSearchRoute(category = categoryId))
+                            },
+                            onOpenCalendar = { navController.navigate(ReverieRoutes.JOURNAL_CALENDAR) },
+                            onOpenInsights = { navController.navigate(ReverieRoutes.JOURNAL_INSIGHTS) },
+                        )
+                    }
                     composable(ReverieRoutes.TIME_CAPSULE) { TimeCapsuleRoute() }
                     composable(ReverieRoutes.SETTINGS) {
                         SettingsRoute(onBack = { navController.popBackStack() })
@@ -251,6 +274,70 @@ fun ReverieApp(
                         ),
                     ) {
                         MindMoviePlayerRoute(onExit = { navController.popBackStack() })
+                    }
+
+                    // Milestone 4 Journal full-screen destinations (bottom bar hidden)
+                    composable(
+                        route = ReverieRoutes.JOURNAL_EDITOR,
+                        arguments = listOf(
+                            navArgument("entryId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
+                            },
+                            navArgument("category") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                            navArgument("dateIso") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                            navArgument("angelNumber") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                        ),
+                    ) {
+                        JournalEditorRoute(onBack = { navController.popBackStack() })
+                    }
+                    composable(
+                        route = ReverieRoutes.JOURNAL_SEARCH,
+                        arguments = listOf(
+                            navArgument("category") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                            navArgument("dateIso") {
+                                type = NavType.StringType
+                                defaultValue = ""
+                            },
+                        ),
+                    ) {
+                        JournalSearchRoute(
+                            onBack = { navController.popBackStack() },
+                            onEditEntry = { entryId ->
+                                navController.navigate(ReverieRoutes.journalEditorRoute(entryId = entryId))
+                            },
+                        )
+                    }
+                    composable(ReverieRoutes.JOURNAL_CALENDAR) {
+                        JournalCalendarRoute(
+                            onBack = { navController.popBackStack() },
+                            onEditEntry = { entryId ->
+                                navController.navigate(ReverieRoutes.journalEditorRoute(entryId = entryId))
+                            },
+                            onNewEntryForDate = { dateIso ->
+                                navController.navigate(ReverieRoutes.journalEditorRoute(dateIso = dateIso))
+                            },
+                        )
+                    }
+                    composable(ReverieRoutes.JOURNAL_INSIGHTS) {
+                        JournalInsightsRoute(
+                            onBack = { navController.popBackStack() },
+                            onWriteEntry = {
+                                navController.navigate(ReverieRoutes.journalEditorRoute())
+                            },
+                        )
                     }
                 }
             }

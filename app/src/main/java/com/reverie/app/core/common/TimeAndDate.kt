@@ -29,6 +29,12 @@ object DateUtils {
     fun formatShortDate(date: LocalDate): String =
         date.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()))
 
+    fun formatShortMonthDay(date: LocalDate): String =
+        date.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
+
+    fun formatMonthYear(yearMonth: java.time.YearMonth): String =
+        yearMonth.format(DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault()))
+
     fun greetingForTime(time: LocalTime, name: String?): String {
         val salutation = when (time.hour) {
             in 5..11 -> "Good morning"

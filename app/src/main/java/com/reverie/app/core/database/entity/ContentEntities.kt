@@ -10,6 +10,9 @@ import androidx.room.PrimaryKey
     indices = [
         Index(value = ["category"]),
         Index(value = ["createdAtEpochMs"]),
+        Index(value = ["entryDateIso"]),
+        Index(value = ["isDraft"]),
+        Index(value = ["angelNumber"]),
     ],
 )
 data class JournalEntryEntity(
@@ -18,7 +21,15 @@ data class JournalEntryEntity(
     val title: String = "",
     val body: String,
     val moodTag: String? = null,
+    val angelNumber: String? = null,
+    val wentWellPrompt: String = "",
+    val tomorrowFocusPrompt: String = "",
+    val notes: String = "",
+    val entryDateIso: String = "",
+    val entryTime24h: String = "09:00",
+    val emotionTagsCsv: String = "",
     val isPinned: Boolean = false,
+    val isDraft: Boolean = false,
     val createdAtEpochMs: Long,
     val updatedAtEpochMs: Long,
 )
