@@ -24,7 +24,9 @@ import com.reverie.app.core.database.dao.VisionSlideDao
 import com.reverie.app.core.storage.AndroidLocalStorageManager
 import com.reverie.app.core.storage.LocalStorageManager
 import com.reverie.app.core.notifications.AlarmManagerReminderScheduler
+import com.reverie.app.core.notifications.AlarmManagerTimeCapsuleScheduler
 import com.reverie.app.core.notifications.RitualReminderScheduler
+import com.reverie.app.core.notifications.TimeCapsuleNotificationScheduler
 import com.reverie.app.data.remote.NoOpSyncBoundary
 import com.reverie.app.data.remote.SyncBoundary
 import com.reverie.app.data.repositories.AffirmationRepositoryImpl
@@ -167,4 +169,10 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindTimeCapsuleRepository(impl: TimeCapsuleRepositoryImpl): TimeCapsuleRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTimeCapsuleNotificationScheduler(
+        impl: AlarmManagerTimeCapsuleScheduler,
+    ): TimeCapsuleNotificationScheduler
 }

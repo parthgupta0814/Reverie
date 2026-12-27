@@ -81,5 +81,21 @@ object DatabaseMigrations {
         }
     }
 
-    val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    val MIGRATION_4_5 = object : Migration(4, 5) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN lifeNowText TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN goalsText TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN presetType TEXT NOT NULL DEFAULT 'DAYS_30'")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN voiceRecordingPath TEXT")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN voiceRecordingDurationMs INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN openingZoneId TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN sealedAtEpochMs INTEGER")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN notificationScheduled INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN notificationSentAtEpochMs INTEGER")
+            db.execSQL("ALTER TABLE future_capsules ADD COLUMN updatedAtEpochMs INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE future_capsules SET updatedAtEpochMs = createdAtEpochMs WHERE updatedAtEpochMs = 0")
+        }
+    }
+
+    val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 }

@@ -44,10 +44,20 @@ data class JournalEntryEntity(
 data class FutureCapsuleEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     val title: String,
+    val lifeNowText: String = "",
+    val goalsText: String = "",
     val body: String,
+    val presetType: String = "DAYS_30",
     val unlockAtEpochMs: Long,
-    val status: String = "SEALED",
+    val status: String = "DRAFT",
+    val voiceRecordingPath: String? = null,
+    val voiceRecordingDurationMs: Long = 0L,
+    val openingZoneId: String = "",
+    val sealedAtEpochMs: Long? = null,
+    val notificationScheduled: Boolean = false,
+    val notificationSentAtEpochMs: Long? = null,
     val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long = 0L,
     val openedAtEpochMs: Long? = null,
 )
 

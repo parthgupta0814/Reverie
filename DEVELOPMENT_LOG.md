@@ -301,4 +301,40 @@
 - Time Capsule (Milestone 5) has NOT been started.
 - On-device QA is recommended to confirm DatePicker/TimePicker ergonomics, keyboard scrolling on smaller screens, and smooth transitions alongside earlier Mind Movie/Breathing audio checks.
 
+---
+
+## Milestone 5: Future Self Time Capsule System
+
+**Date:** 2026-12-27  
+**Status:** Complete — Stopped before Firebase integration as requested
+
+### 1. Visual Design & Envelope Art (Matching Reference Image)
+- Created `features/timecapsule/components/EnvelopeIllustration.kt` featuring soft blush/peach clouds, subtle celestial sparkle stars, flanking minimal botanical sprigs, warm kraft-champagne folded paper envelope, and an embossed terracotta-burgundy organic wax seal stamped with a compass star.
+- Added smooth spring-damped wax-seal stamp animation (on sealing) and 820ms flap-unfold + rising cream letter sheet animation (on opening).
+- Rebuilt `TimeCapsuleScreen.kt` and `CapsuleDetailScreen.kt` to match the attached reference screen (`<` back / `...` menu, centered 4-point star, italic serif `"A note to my future self"`, wax-sealed envelope, rounded cream countdown card with `"Opens in"` / large serif days / calendar opening date & time, and black pill CTA).
+
+### 2. Data Layer, State Machine & Room Schema v5
+- Created `domain/models/TimeCapsuleModels.kt` implementing `CapsuleStatus` (`DRAFT` → `SEALED` → `READY_TO_OPEN` → `OPENED` with strict immutability once sealed), `CapsuleDurationPreset` (`7 days`, `30 days`, `90 days`, `1 year`, `Custom date`), `CapsuleCountdown`, `CapsuleReply`, and `CapsuleDateCalculator` (epoch-anchored timezone-safe countdowns, leap-year support, future-only validation, and seal validation).
+- Extended `FutureCapsuleEntity` with `lifeNowText`, `goalsText`, `presetType`, `voiceRecordingPath`, `voiceRecordingDurationMs`, `openingZoneId`, `sealedAtEpochMs`, `notificationScheduled`, `notificationSentAtEpochMs`, and `updatedAtEpochMs`.
+- Added `MIGRATION_4_5` preserving legacy capsules, bumped `ReverieDatabase.DATABASE_VERSION = 5`, and exported `app/schemas/.../5.json`.
+- Extended `FutureCapsuleDao`, `CapsuleReplyDao`, `TimeCapsuleRepository`, and `TimeCapsuleRepositoryImpl` enforcing DRAFT-only editing, valid transitions, permanent separate `capsule_replies`, and safe voice file cleanup (reference-checked).
+
+### 3. Editor, Voice Notes, Unlock Reader & Notifications
+- **3-Part Letter Editor (`editor/`):** Capsule title, preset & custom DatePicker/TimePicker (rejects past dates), three separate multiline fields (*"What is happening in your life right now?"*, *"What do you hope to achieve by the selected date?"*, *"A letter to my future self."*), optional **up to 15-second private voice recording** (record/stop with auto-stop progress bar, preview, replace, delete, `RECORD_AUDIO` permission handling), debounced auto-save drafts (`650ms` + `ON_PAUSE` flush), and Seal Letter confirmation dialog.
+- **Sealed / Unlock / Reader & Replies (`detail/`):** Live epoch-anchored countdown ticker (no in-memory counter), locked read-only notice when `SEALED`, glowing envelope + `"OPEN CAPSULE"` reveal when `READY_TO_OPEN`, full original 3-part letter reading view + optional voice playback when `OPENED`, and permanent `"Reply to Your Past Self"` section never altering the original sealed letter.
+- **Notifications & WorkManager (`core/notifications/TimeCapsuleNotifications.kt`):** Added `work-runtime-ktx:2.10.0`, `RECEIVE_BOOT_COMPLETED`, `AlarmManagerTimeCapsuleScheduler` (respects `canScheduleExactAlarms()` on API 31+ with safe `setAndAllowWhileIdle` fallback), duplicate-notification guard (`notificationSentAtEpochMs`), periodic 6h `TimeCapsuleMaintenanceWorker` (scheduled in `ReverieApplication.onCreate()`), and `TimeCapsuleRescheduleReceiver` handling `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `TIMEZONE_CHANGED`, and `TIME_SET`.
+
+### 4. Build, Test & Verification Results
+- **`gradle assembleDebug --no-daemon`:** PASS (`19,883,546 bytes`, SHA-256 `78ba7b1cbcd5ec4b25c5e087955e382eb3d3bc435a25cd216d185344b6afb12b`, `apksigner` v2 verified, `unzip -tq` clean, 0 Kotlin warnings).
+- **`gradle lintDebug --no-daemon`:** PASS (`0` errors, `61` warnings).
+- **`gradle testDebugUnitTest --no-daemon`:** **61/61 PASSED** (`0` failures, `0` errors, `0` skipped), including:
+  - `Milestone5TimeCapsuleTest` (5/5): strict state machine & editability, preset/custom/leap-year date validation rejecting past dates, timezone-safe epoch countdowns, 3-part seal validation, notification copy & bottom-bar visibility.
+  - `Milestone5PersistenceTest` (4/4): full draft → seal → lock immutability → reconcile → unlock → immutable reply lifecycle, multi-capsule & notification duplicate guard, `MIGRATION_4_5` preserving legacy rows, and reschedule receiver action/request-code safety.
+- **Fix during testing:** Guarded `WorkManager.getInstance(context)` in `AlarmManagerTimeCapsuleScheduler` so Robolectric tests running `ReverieApplication.onCreate()` with `Config.NONE` do not fail before `WorkManagerInitializer` runs.
+
+### 5. Known Limitations
+- Firebase/cloud sync has NOT been started (offline-first architecture preserved).
+- Physical device QA is recommended for envelope animation smoothness, 15s microphone recording/playback, and real-device notification delivery across reboot/timezone shifts.
+
+
 

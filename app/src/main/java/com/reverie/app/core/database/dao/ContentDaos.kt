@@ -100,11 +100,52 @@ interface JournalEntryDao {
 
 @Dao
 interface FutureCapsuleDao {
-    @Query("SELECT * FROM future_capsules ORDER BY unlockAtEpochMs ASC")
+    @Query(
+        "SELECT * FROM future_capsules " +
+            "ORDER BY CASE status " +
+            "WHEN 'READY_TO_OPEN' THEN 0 " +
+            "WHEN 'SEALED' THEN 1 " +
+            "WHEN 'DRAFT' THEN 2 " +
+            "ELSE 3 END, " +
+            "unlockAtEpochMs ASC, id DESC",
+    )
     fun observeAll(): Flow<List<FutureCapsuleEntity>>
+
+    @Query("SELECT * FROM future_capsules WHERE id = :id LIMIT 1")
+    fun observeById(id: Long): Flow<FutureCapsuleEntity?>
+
+    @Query("SELECT * FROM future_capsules WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): FutureCapsuleEntity?
+
+    @Query("SELECT * FROM future_capsules ORDER BY unlockAtEpochMs ASC")
+    suspend fun getAllSnapshot(): List<FutureCapsuleEntity>
+
+    @Query(
+        "UPDATE future_capsules SET status = 'READY_TO_OPEN', updatedAtEpochMs = :nowEpochMs " +
+            "WHERE status = 'SEALED' AND unlockAtEpochMs <= :nowEpochMs",
+    )
+    suspend fun markReadyIfDue(nowEpochMs: Long): Int
+
+    @Query(
+        "UPDATE future_capsules SET status = :status, openedAtEpochMs = :openedAtEpochMs, updatedAtEpochMs = :updatedAtEpochMs " +
+            "WHERE id = :id",
+    )
+    suspend fun updateStatus(id: Long, status: String, openedAtEpochMs: Long?, updatedAtEpochMs: Long)
+
+    @Query("UPDATE future_capsules SET notificationScheduled = :scheduled WHERE id = :id")
+    suspend fun markNotificationScheduled(id: Long, scheduled: Boolean)
+
+    @Query("UPDATE future_capsules SET notificationSentAtEpochMs = :sentAtEpochMs, notificationScheduled = 0 WHERE id = :id")
+    suspend fun markNotificationSent(id: Long, sentAtEpochMs: Long)
+
+    @Query("SELECT COUNT(*) FROM future_capsules WHERE voiceRecordingPath = :path")
+    suspend fun countUsingVoicePath(path: String): Int
 
     @Upsert
     suspend fun upsert(capsule: FutureCapsuleEntity): Long
+
+    @Query("DELETE FROM future_capsules WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Delete
     suspend fun delete(capsule: FutureCapsuleEntity)
@@ -114,6 +155,9 @@ interface FutureCapsuleDao {
 interface CapsuleReplyDao {
     @Query("SELECT * FROM capsule_replies WHERE capsuleId = :capsuleId ORDER BY createdAtEpochMs ASC")
     fun observeByCapsule(capsuleId: Long): Flow<List<CapsuleReplyEntity>>
+
+    @Query("SELECT COUNT(*) FROM capsule_replies WHERE capsuleId = :capsuleId")
+    suspend fun countByCapsule(capsuleId: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(reply: CapsuleReplyEntity): Long

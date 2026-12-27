@@ -228,11 +228,36 @@ data class JournalEntry(
 }
 
 data class FutureCapsule(
-    val id: Long,
-    val title: String,
-    val body: String,
-    val unlockAtEpochMs: Long,
-    val status: String,
-    val createdAtEpochMs: Long,
-    val openedAtEpochMs: Long?,
-)
+    val id: Long = 0L,
+    val title: String = "",
+    val lifeNowText: String = "",
+    val goalsText: String = "",
+    val body: String = "",
+    val presetType: String = CapsuleDurationPreset.DAYS_30.id,
+    val unlockAtEpochMs: Long = 0L,
+    val status: String = CapsuleStatus.DRAFT.storageValue,
+    val voiceRecordingPath: String? = null,
+    val voiceRecordingDurationMs: Long = 0L,
+    val openingZoneId: String = "",
+    val sealedAtEpochMs: Long? = null,
+    val notificationScheduled: Boolean = false,
+    val notificationSentAtEpochMs: Long? = null,
+    val createdAtEpochMs: Long = 0L,
+    val updatedAtEpochMs: Long = 0L,
+    val openedAtEpochMs: Long? = null,
+) {
+    fun resolvedStatus(): CapsuleStatus = CapsuleStatus.fromStorage(status)
+
+    fun effectiveStatus(nowEpochMs: Long): CapsuleStatus =
+        CapsuleDateCalculator.resolveEffectiveStatus(resolvedStatus(), unlockAtEpochMs, nowEpochMs)
+
+    fun resolvedPreset(): CapsuleDurationPreset = CapsuleDurationPreset.fromId(presetType)
+
+    fun countdown(nowEpochMs: Long): CapsuleCountdown =
+        CapsuleDateCalculator.calculateCountdown(unlockAtEpochMs, nowEpochMs)
+
+    fun displayTitle(): String = title.trim().ifEmpty { "A note to my future self" }
+
+    val hasVoiceNote: Boolean get() = !voiceRecordingPath.isNullOrBlank()
+    val isEditable: Boolean get() = resolvedStatus().isEditable
+}

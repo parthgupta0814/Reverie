@@ -80,6 +80,16 @@ object ReverieRoutes {
         dateIso: String = "",
     ): String = "journal_search?category=$category&dateIso=$dateIso"
 
+    // Milestone 5 Time Capsule sub-routes (bottom bar hidden)
+    const val TIME_CAPSULE_EDITOR = "time_capsule_editor?capsuleId={capsuleId}"
+    const val TIME_CAPSULE_DETAIL = "time_capsule_detail/{capsuleId}?justSealed={justSealed}"
+
+    fun timeCapsuleEditorRoute(capsuleId: Long = -1L): String =
+        "time_capsule_editor?capsuleId=$capsuleId"
+
+    fun timeCapsuleDetailRoute(capsuleId: Long, justSealed: Boolean = false): String =
+        "time_capsule_detail/$capsuleId?justSealed=$justSealed"
+
     // Routes where the persistent bottom navigation bar must remain visible.
     val TOP_LEVEL_TAB_ROUTES: Set<String> = setOf(
         RITUALS,

@@ -162,4 +162,18 @@ interface JournalRepository {
 
 interface TimeCapsuleRepository {
     fun observeCapsules(): Flow<List<FutureCapsule>>
+    fun observeCapsuleById(id: Long): Flow<FutureCapsule?>
+    fun observeReplies(capsuleId: Long): Flow<List<com.reverie.app.domain.models.CapsuleReply>>
+
+    suspend fun getCapsuleById(id: Long): FutureCapsule?
+    suspend fun getAllCapsulesSnapshot(): List<FutureCapsule>
+    suspend fun upsertDraft(capsule: FutureCapsule): Long
+    suspend fun sealCapsule(capsule: FutureCapsule, sealedAtEpochMs: Long): Boolean
+    suspend fun reconcileReadyCapsules(nowEpochMs: Long): Int
+    suspend fun openCapsule(capsuleId: Long, nowEpochMs: Long): Boolean
+    suspend fun addReply(capsuleId: Long, body: String, createdAtEpochMs: Long): Long
+    suspend fun markNotificationScheduled(capsuleId: Long, scheduled: Boolean)
+    suspend fun markNotificationSent(capsuleId: Long, sentAtEpochMs: Long)
+    suspend fun deleteCapsuleById(capsuleId: Long)
+    suspend fun isVoiceFileReferenced(filePath: String): Boolean
 }

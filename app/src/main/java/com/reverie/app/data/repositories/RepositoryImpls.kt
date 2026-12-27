@@ -1,13 +1,17 @@
 package com.reverie.app.data.repositories
 
+import com.reverie.app.core.database.dao.CapsuleReplyDao
 import com.reverie.app.core.database.dao.FutureCapsuleDao
 import com.reverie.app.core.database.dao.JournalEntryDao
 import com.reverie.app.core.database.dao.UserProfileDao
+import com.reverie.app.core.database.entity.CapsuleReplyEntity
 import com.reverie.app.core.database.entity.DailyProgressEntity
 import com.reverie.app.core.database.entity.FutureCapsuleEntity
 import com.reverie.app.core.database.entity.JournalEntryEntity
 import com.reverie.app.core.database.entity.UserProfileEntity
 import com.reverie.app.core.datastore.PreferencesDataSource
+import com.reverie.app.domain.models.CapsuleReply
+import com.reverie.app.domain.models.CapsuleStatus
 import com.reverie.app.domain.models.DailyProgress
 import com.reverie.app.domain.models.FutureCapsule
 import com.reverie.app.domain.models.JournalEntry
@@ -100,11 +104,48 @@ fun JournalEntry.toEntity(): JournalEntryEntity {
 fun FutureCapsuleEntity.toDomain(): FutureCapsule = FutureCapsule(
     id = id,
     title = title,
+    lifeNowText = lifeNowText,
+    goalsText = goalsText,
     body = body,
+    presetType = presetType,
     unlockAtEpochMs = unlockAtEpochMs,
     status = status,
+    voiceRecordingPath = voiceRecordingPath,
+    voiceRecordingDurationMs = voiceRecordingDurationMs,
+    openingZoneId = openingZoneId,
+    sealedAtEpochMs = sealedAtEpochMs,
+    notificationScheduled = notificationScheduled,
+    notificationSentAtEpochMs = notificationSentAtEpochMs,
     createdAtEpochMs = createdAtEpochMs,
+    updatedAtEpochMs = updatedAtEpochMs,
     openedAtEpochMs = openedAtEpochMs,
+)
+
+fun FutureCapsule.toEntity(): FutureCapsuleEntity = FutureCapsuleEntity(
+    id = id,
+    title = title,
+    lifeNowText = lifeNowText,
+    goalsText = goalsText,
+    body = body,
+    presetType = presetType,
+    unlockAtEpochMs = unlockAtEpochMs,
+    status = status,
+    voiceRecordingPath = voiceRecordingPath?.takeIf { it.isNotBlank() },
+    voiceRecordingDurationMs = voiceRecordingDurationMs,
+    openingZoneId = openingZoneId,
+    sealedAtEpochMs = sealedAtEpochMs,
+    notificationScheduled = notificationScheduled,
+    notificationSentAtEpochMs = notificationSentAtEpochMs,
+    createdAtEpochMs = createdAtEpochMs,
+    updatedAtEpochMs = updatedAtEpochMs,
+    openedAtEpochMs = openedAtEpochMs,
+)
+
+fun CapsuleReplyEntity.toDomain(): CapsuleReply = CapsuleReply(
+    id = id,
+    capsuleId = capsuleId,
+    body = body,
+    createdAtEpochMs = createdAtEpochMs,
 )
 
 @Singleton
@@ -233,7 +274,105 @@ class JournalRepositoryImpl @Inject constructor(
 @Singleton
 class TimeCapsuleRepositoryImpl @Inject constructor(
     private val futureCapsuleDao: FutureCapsuleDao,
+    private val capsuleReplyDao: CapsuleReplyDao,
 ) : TimeCapsuleRepository {
     override fun observeCapsules(): Flow<List<FutureCapsule>> =
         futureCapsuleDao.observeAll().map { list -> list.map { it.toDomain() } }
+
+    override fun observeCapsuleById(id: Long): Flow<FutureCapsule?> =
+        futureCapsuleDao.observeById(id).map { it?.toDomain() }
+
+    override fun observeReplies(capsuleId: Long): Flow<List<CapsuleReply>> =
+        capsuleReplyDao.observeByCapsule(capsuleId).map { list -> list.map { it.toDomain() } }
+
+    override suspend fun getCapsuleById(id: Long): FutureCapsule? =
+        futureCapsuleDao.getById(id)?.toDomain()
+
+    override suspend fun getAllCapsulesSnapshot(): List<FutureCapsule> =
+        futureCapsuleDao.getAllSnapshot().map { it.toDomain() }
+
+    override suspend fun upsertDraft(capsule: FutureCapsule): Long {
+        // Strictly refuse modifying any capsule that has already been sealed or opened
+        if (capsule.id > 0L) {
+            val existing = futureCapsuleDao.getById(capsule.id)
+            if (existing != null && CapsuleStatus.fromStorage(existing.status) != CapsuleStatus.DRAFT) {
+                return existing.id
+            }
+        }
+        return futureCapsuleDao.upsert(
+            capsule.copy(status = CapsuleStatus.DRAFT.storageValue).toEntity(),
+        )
+    }
+
+    override suspend fun sealCapsule(capsule: FutureCapsule, sealedAtEpochMs: Long): Boolean {
+        if (capsule.id > 0L) {
+            val existing = futureCapsuleDao.getById(capsule.id)
+            if (existing != null && !CapsuleStatus.fromStorage(existing.status).canTransitionTo(CapsuleStatus.SEALED)) {
+                return false
+            }
+        }
+        futureCapsuleDao.upsert(
+            capsule.copy(
+                status = CapsuleStatus.SEALED.storageValue,
+                sealedAtEpochMs = sealedAtEpochMs,
+                updatedAtEpochMs = sealedAtEpochMs,
+                openedAtEpochMs = null,
+            ).toEntity(),
+        )
+        return true
+    }
+
+    override suspend fun reconcileReadyCapsules(nowEpochMs: Long): Int =
+        futureCapsuleDao.markReadyIfDue(nowEpochMs)
+
+    override suspend fun openCapsule(capsuleId: Long, nowEpochMs: Long): Boolean {
+        val existing = futureCapsuleDao.getById(capsuleId) ?: return false
+        val storedStatus = CapsuleStatus.fromStorage(existing.status)
+        if (storedStatus == CapsuleStatus.OPENED) return true
+        // Allow SEALED -> READY_TO_OPEN -> OPENED only when opening timestamp has arrived
+        val eligible = storedStatus == CapsuleStatus.READY_TO_OPEN ||
+            (storedStatus == CapsuleStatus.SEALED && nowEpochMs >= existing.unlockAtEpochMs)
+        if (!eligible) return false
+
+        futureCapsuleDao.updateStatus(
+            id = capsuleId,
+            status = CapsuleStatus.OPENED.storageValue,
+            openedAtEpochMs = nowEpochMs,
+            updatedAtEpochMs = nowEpochMs,
+        )
+        return true
+    }
+
+    override suspend fun addReply(capsuleId: Long, body: String, createdAtEpochMs: Long): Long {
+        val trimmed = body.trim()
+        if (trimmed.isEmpty()) return -1L
+        // Replies are stored separately in capsule_replies — the original sealed letter is never modified
+        return capsuleReplyDao.insert(
+            CapsuleReplyEntity(
+                capsuleId = capsuleId,
+                body = trimmed,
+                createdAtEpochMs = createdAtEpochMs,
+            ),
+        )
+    }
+
+    override suspend fun markNotificationScheduled(capsuleId: Long, scheduled: Boolean) {
+        futureCapsuleDao.markNotificationScheduled(capsuleId, scheduled)
+    }
+
+    override suspend fun markNotificationSent(capsuleId: Long, sentAtEpochMs: Long) {
+        futureCapsuleDao.markNotificationSent(capsuleId, sentAtEpochMs)
+    }
+
+    override suspend fun deleteCapsuleById(capsuleId: Long) {
+        val existing = futureCapsuleDao.getById(capsuleId)
+        futureCapsuleDao.deleteById(capsuleId)
+        val voicePath = existing?.voiceRecordingPath
+        if (!voicePath.isNullOrBlank() && futureCapsuleDao.countUsingVoicePath(voicePath) == 0) {
+            runCatching { java.io.File(voicePath).delete() }
+        }
+    }
+
+    override suspend fun isVoiceFileReferenced(filePath: String): Boolean =
+        futureCapsuleDao.countUsingVoicePath(filePath) > 0
 }

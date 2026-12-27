@@ -43,6 +43,8 @@ import com.reverie.app.features.rituals.history.RitualHistoryRoute
 import com.reverie.app.features.rituals.reminders.RitualRemindersRoute
 import com.reverie.app.features.settings.SettingsRoute
 import com.reverie.app.features.timecapsule.TimeCapsuleRoute
+import com.reverie.app.features.timecapsule.detail.CapsuleDetailRoute
+import com.reverie.app.features.timecapsule.editor.CapsuleEditorRoute
 
 @Composable
 fun ReverieApp(
@@ -169,7 +171,19 @@ fun ReverieApp(
                             onOpenInsights = { navController.navigate(ReverieRoutes.JOURNAL_INSIGHTS) },
                         )
                     }
-                    composable(ReverieRoutes.TIME_CAPSULE) { TimeCapsuleRoute() }
+                    composable(ReverieRoutes.TIME_CAPSULE) {
+                        TimeCapsuleRoute(
+                            onCreateCapsule = {
+                                navController.navigate(ReverieRoutes.timeCapsuleEditorRoute())
+                            },
+                            onEditDraft = { capsuleId ->
+                                navController.navigate(ReverieRoutes.timeCapsuleEditorRoute(capsuleId))
+                            },
+                            onOpenDetail = { capsuleId ->
+                                navController.navigate(ReverieRoutes.timeCapsuleDetailRoute(capsuleId))
+                            },
+                        )
+                    }
                     composable(ReverieRoutes.SETTINGS) {
                         SettingsRoute(onBack = { navController.popBackStack() })
                     }
@@ -338,6 +352,47 @@ fun ReverieApp(
                                 navController.navigate(ReverieRoutes.journalEditorRoute())
                             },
                         )
+                    }
+
+                    // Milestone 5 Time Capsule full-screen destinations (bottom bar hidden)
+                    composable(
+                        route = ReverieRoutes.TIME_CAPSULE_EDITOR,
+                        arguments = listOf(
+                            navArgument("capsuleId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
+                            },
+                        ),
+                    ) {
+                        CapsuleEditorRoute(
+                            onBack = { navController.popBackStack() },
+                            onSealed = { capsuleId ->
+                                navController.navigate(
+                                    ReverieRoutes.timeCapsuleDetailRoute(capsuleId, justSealed = true),
+                                ) {
+                                    popUpTo(ReverieRoutes.TIME_CAPSULE) { inclusive = false }
+                                }
+                            },
+                            onRedirectLocked = { capsuleId ->
+                                navController.navigate(
+                                    ReverieRoutes.timeCapsuleDetailRoute(capsuleId, justSealed = false),
+                                ) {
+                                    popUpTo(ReverieRoutes.TIME_CAPSULE) { inclusive = false }
+                                }
+                            },
+                        )
+                    }
+                    composable(
+                        route = ReverieRoutes.TIME_CAPSULE_DETAIL,
+                        arguments = listOf(
+                            navArgument("capsuleId") { type = NavType.LongType },
+                            navArgument("justSealed") {
+                                type = NavType.BoolType
+                                defaultValue = false
+                            },
+                        ),
+                    ) {
+                        CapsuleDetailRoute(onBack = { navController.popBackStack() })
                     }
                 }
             }
