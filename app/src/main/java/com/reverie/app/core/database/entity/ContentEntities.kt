@@ -1,0 +1,90 @@
+package com.reverie.app.core.database.entity
+
+import androidx.room.Entity
+import androidx.room.ForeignKey
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "journal_entries",
+    indices = [
+        Index(value = ["category"]),
+        Index(value = ["createdAtEpochMs"]),
+    ],
+)
+data class JournalEntryEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val category: String,
+    val title: String = "",
+    val body: String,
+    val moodTag: String? = null,
+    val isPinned: Boolean = false,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long,
+)
+
+@Entity(
+    tableName = "future_capsules",
+    indices = [
+        Index(value = ["unlockAtEpochMs"]),
+        Index(value = ["status"]),
+    ],
+)
+data class FutureCapsuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val title: String,
+    val body: String,
+    val unlockAtEpochMs: Long,
+    val status: String = "SEALED",
+    val createdAtEpochMs: Long,
+    val openedAtEpochMs: Long? = null,
+)
+
+@Entity(
+    tableName = "capsule_replies",
+    foreignKeys = [
+        ForeignKey(
+            entity = FutureCapsuleEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["capsuleId"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["capsuleId"])],
+)
+data class CapsuleReplyEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val capsuleId: Long,
+    val body: String,
+    val createdAtEpochMs: Long,
+)
+
+@Entity(
+    tableName = "affirmations",
+    indices = [
+        Index(value = ["category"]),
+        Index(value = ["isFavorite"]),
+    ],
+)
+data class AffirmationEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val text: String,
+    val category: String,
+    val isFavorite: Boolean = false,
+    val isCustom: Boolean = false,
+    val createdAtEpochMs: Long,
+)
+
+@Entity(
+    tableName = "audio_recordings",
+    indices = [Index(value = ["linkedEntityType", "linkedEntityId"])],
+)
+data class AudioRecordingEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val filePath: String,
+    val durationMs: Long,
+    val title: String = "",
+    val linkedEntityType: String,
+    val linkedEntityId: Long,
+    val createdAtEpochMs: Long,
+)

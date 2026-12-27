@@ -1,0 +1,121 @@
+package com.reverie.app.core.navigation
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Spa
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.HourglassTop
+import androidx.compose.material.icons.outlined.Spa
+import com.reverie.app.core.designsystem.components.BottomNavDestination
+
+/**
+ * Route contract for Reverie navigation graph.
+ * Designed to support nested flows and hiding the bottom bar on immersive future screens.
+ */
+object ReverieRoutes {
+    const val ONBOARDING_GRAPH = "onboarding_graph"
+    const val ONBOARDING = "onboarding"
+
+    const val MAIN_GRAPH = "main_graph"
+    const val RITUALS = "rituals"
+    const val MIND_MOVIE = "mind_movie"
+    const val JOURNAL = "journal"
+    const val TIME_CAPSULE = "time_capsule"
+
+    const val SETTINGS = "settings"
+
+    // Milestone 2 Rituals sub-routes (bottom bar hidden)
+    const val RITUAL_FOCUS = "ritual_focus/{ritualId}/{sessionIndex}"
+    const val RITUAL_BUILDER = "ritual_builder?ritualId={ritualId}"
+    const val RITUAL_HISTORY = "ritual_history/{ritualId}"
+    const val AFFIRMATIONS = "affirmations"
+    const val BREATHING_TIMER = "breathing_timer"
+    const val AUDIO_PLAYER = "audio_player"
+    const val RITUAL_REMINDERS = "ritual_reminders"
+
+    fun ritualFocusRoute(ritualId: Long, sessionIndex: Int): String =
+        "ritual_focus/$ritualId/$sessionIndex"
+
+    fun ritualBuilderRoute(ritualId: Long? = null): String =
+        if (ritualId != null && ritualId > 0L) "ritual_builder?ritualId=$ritualId" else "ritual_builder"
+
+    fun ritualHistoryRoute(ritualId: Long): String =
+        "ritual_history/$ritualId"
+
+    // Routes where the persistent bottom navigation bar must remain visible.
+    val TOP_LEVEL_TAB_ROUTES: Set<String> = setOf(
+        RITUALS,
+        MIND_MOVIE,
+        JOURNAL,
+        TIME_CAPSULE,
+    )
+
+    fun shouldShowBottomBar(currentRoute: String?): Boolean =
+        currentRoute in TOP_LEVEL_TAB_ROUTES
+}
+
+enum class BottomNavTab(
+    val route: String,
+    val label: String,
+    val contentDescription: String,
+) {
+    RITUALS(
+        route = ReverieRoutes.RITUALS,
+        label = "Rituals",
+        contentDescription = "Rituals tab",
+    ),
+    MIND_MOVIE(
+        route = ReverieRoutes.MIND_MOVIE,
+        label = "Mind Movie",
+        contentDescription = "Mind Movie vision boards tab",
+    ),
+    JOURNAL(
+        route = ReverieRoutes.JOURNAL,
+        label = "Journal",
+        contentDescription = "Journal tab",
+    ),
+    TIME_CAPSULE(
+        route = ReverieRoutes.TIME_CAPSULE,
+        label = "Time Capsule",
+        contentDescription = "Time Capsule tab",
+    ),
+    ;
+
+    fun toDestination(): BottomNavDestination = when (this) {
+        RITUALS -> BottomNavDestination(
+            id = route,
+            label = label,
+            icon = Icons.Outlined.Spa,
+            selectedIcon = Icons.Filled.Spa,
+            contentDescription = contentDescription,
+        )
+        MIND_MOVIE -> BottomNavDestination(
+            id = route,
+            label = label,
+            icon = Icons.Outlined.AutoAwesome,
+            selectedIcon = Icons.Filled.AutoAwesome,
+            contentDescription = contentDescription,
+        )
+        JOURNAL -> BottomNavDestination(
+            id = route,
+            label = label,
+            icon = Icons.Outlined.Book,
+            selectedIcon = Icons.Filled.Book,
+            contentDescription = contentDescription,
+        )
+        TIME_CAPSULE -> BottomNavDestination(
+            id = route,
+            label = label,
+            icon = Icons.Outlined.HourglassTop,
+            selectedIcon = Icons.Filled.HourglassTop,
+            contentDescription = contentDescription,
+        )
+    }
+
+    companion object {
+        val destinations: List<BottomNavDestination> by lazy { entries.map { it.toDestination() } }
+    }
+}

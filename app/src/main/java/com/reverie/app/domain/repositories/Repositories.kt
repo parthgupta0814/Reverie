@@ -1,0 +1,105 @@
+package com.reverie.app.domain.repositories
+
+import com.reverie.app.domain.models.Affirmation
+import com.reverie.app.domain.models.DailyProgress
+import com.reverie.app.domain.models.FutureCapsule
+import com.reverie.app.domain.models.JournalEntry
+import com.reverie.app.domain.models.Ritual
+import com.reverie.app.domain.models.RitualEntry
+import com.reverie.app.domain.models.RitualSession
+import com.reverie.app.domain.models.RitualType
+import com.reverie.app.domain.models.SessionStatus
+import com.reverie.app.domain.models.ThemeMode
+import com.reverie.app.domain.models.UserPreferences
+import com.reverie.app.domain.models.UserProfile
+import com.reverie.app.domain.models.VisionBoard
+import kotlinx.coroutines.flow.Flow
+
+interface UserProfileRepository {
+    fun observeProfile(): Flow<UserProfile?>
+    suspend fun getProfile(): UserProfile?
+    suspend fun saveProfile(profile: UserProfile)
+}
+
+interface PreferencesRepository {
+    val preferences: Flow<UserPreferences>
+    suspend fun saveOnboardingResult(
+        userName: String,
+        primaryIntentionId: String,
+        customIntention: String,
+    )
+    suspend fun updateUserProfileSummary(
+        userName: String,
+        primaryIntentionId: String,
+        customIntention: String,
+    )
+    suspend fun setThemeMode(themeMode: ThemeMode)
+    suspend fun setDailyReminders(enabled: Boolean, hour: Int, minute: Int)
+    suspend fun setAudioPreferences(ambientEnabled: Boolean, volume: Float)
+    suspend fun resetOnboardingForDebug()
+}
+
+interface RitualRepository {
+    fun observeRituals(): Flow<List<Ritual>>
+    fun observeAllRituals(): Flow<List<Ritual>>
+    fun observeRitualById(id: Long): Flow<Ritual?>
+    suspend fun getRitualById(id: Long): Ritual?
+    suspend fun getEnabledRitualsOnce(): List<Ritual>
+    suspend fun countRitualsByType(type: RitualType): Int
+    suspend fun saveRitual(ritual: Ritual): Long
+    suspend fun setRitualEnabled(id: Long, enabled: Boolean)
+    suspend fun updateRitualAffirmation(id: Long, affirmation: String)
+    suspend fun updateRitualReminders(
+        id: Long,
+        enabled: Boolean,
+        reminderTimesCsv: String,
+        scheduleDaysMask: Int,
+    )
+    suspend fun deleteRitual(id: Long)
+
+    fun observeSessionsForDate(dateIso: String): Flow<List<RitualSession>>
+    fun observeSessionsForRitual(ritualId: Long): Flow<List<RitualSession>>
+    fun observeSession(ritualId: Long, dateIso: String, sessionIndex: Int): Flow<RitualSession?>
+    suspend fun getOrCreateSession(
+        ritual: Ritual,
+        dateIso: String,
+        sessionIndex: Int,
+    ): RitualSession
+    suspend fun saveSessionDraft(sessionId: Long, draftText: String)
+    suspend fun updateSessionStatus(sessionId: Long, status: SessionStatus)
+    suspend fun updateSessionAffirmation(sessionId: Long, affirmation: String)
+    suspend fun recordRepetition(
+        sessionId: Long,
+        promptText: String,
+        responseText: String,
+    ): RitualSession?
+
+    fun observeEntriesForSession(sessionId: Long): Flow<List<RitualEntry>>
+    fun observeEntriesForRitual(ritualId: Long): Flow<List<RitualEntry>>
+
+    fun observeDailyProgress(dateIso: String): Flow<DailyProgress?>
+    fun observeAllDailyProgress(): Flow<List<DailyProgress>>
+    suspend fun upsertDailyProgress(progress: DailyProgress)
+}
+
+interface AffirmationRepository {
+    fun observeAll(): Flow<List<Affirmation>>
+    suspend fun seedDefaultsIfEmpty(defaults: List<Affirmation>)
+    suspend fun setFavorite(id: Long, isFavorite: Boolean)
+    suspend fun addCustom(text: String, category: String): Long
+    suspend fun updateCustom(id: Long, text: String, category: String)
+    suspend fun deleteCustom(id: Long)
+}
+
+interface VisionBoardRepository {
+    fun observeBoards(): Flow<List<VisionBoard>>
+}
+
+interface JournalRepository {
+    fun observeEntries(): Flow<List<JournalEntry>>
+    fun observeEntriesByCategory(category: String): Flow<List<JournalEntry>>
+}
+
+interface TimeCapsuleRepository {
+    fun observeCapsules(): Flow<List<FutureCapsule>>
+}

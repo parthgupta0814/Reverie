@@ -1,0 +1,192 @@
+package com.reverie.app.core.navigation
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.navigation
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.reverie.app.core.designsystem.components.BottomNavigationBar
+import com.reverie.app.features.journal.JournalRoute
+import com.reverie.app.features.mindmovie.MindMovieRoute
+import com.reverie.app.features.onboarding.OnboardingRoute
+import com.reverie.app.features.rituals.RitualsRoute
+import com.reverie.app.features.rituals.affirmations.AffirmationsRoute
+import com.reverie.app.features.rituals.audio.FrequencyAudioRoute
+import com.reverie.app.features.rituals.breathing.BreathingTimerRoute
+import com.reverie.app.features.rituals.builder.RitualBuilderRoute
+import com.reverie.app.features.rituals.focus.RitualFocusRoute
+import com.reverie.app.features.rituals.history.RitualHistoryRoute
+import com.reverie.app.features.rituals.reminders.RitualRemindersRoute
+import com.reverie.app.features.settings.SettingsRoute
+import com.reverie.app.features.timecapsule.TimeCapsuleRoute
+
+@Composable
+fun ReverieApp(
+    onboardingCompleted: Boolean,
+    navController: NavHostController = rememberNavController(),
+) {
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showBottomBar = ReverieRoutes.shouldShowBottomBar(currentRoute)
+
+    val startGraph = if (onboardingCompleted) {
+        ReverieRoutes.MAIN_GRAPH
+    } else {
+        ReverieRoutes.ONBOARDING_GRAPH
+    }
+
+    Scaffold(
+        bottomBar = {
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = fadeIn() + slideInVertically { it / 2 },
+                exit = fadeOut() + slideOutVertically { it / 2 },
+            ) {
+                BottomNavigationBar(
+                    items = BottomNavTab.destinations,
+                    selectedId = currentRoute ?: ReverieRoutes.RITUALS,
+                    onItemSelected = { destination ->
+                        navController.navigate(destination.id) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                )
+            }
+        },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    bottom = if (showBottomBar) {
+                        innerPadding.calculateBottomPadding()
+                    } else {
+                        0.dp
+                    },
+                ),
+        ) {
+            NavHost(
+                navController = navController,
+                startDestination = startGraph,
+            ) {
+                navigation(
+                    startDestination = ReverieRoutes.ONBOARDING,
+                    route = ReverieRoutes.ONBOARDING_GRAPH,
+                ) {
+                    composable(ReverieRoutes.ONBOARDING) {
+                        OnboardingRoute(
+                            onFinished = {
+                                navController.navigate(ReverieRoutes.MAIN_GRAPH) {
+                                    popUpTo(ReverieRoutes.ONBOARDING_GRAPH) {
+                                        inclusive = true
+                                    }
+                                    launchSingleTop = true
+                                }
+                            },
+                        )
+                    }
+                }
+
+                navigation(
+                    startDestination = ReverieRoutes.RITUALS,
+                    route = ReverieRoutes.MAIN_GRAPH,
+                ) {
+                    composable(ReverieRoutes.RITUALS) {
+                        RitualsRoute(
+                            onOpenSettings = { navController.navigate(ReverieRoutes.SETTINGS) },
+                            onOpenFocusSession = { ritualId, sessionIndex ->
+                                navController.navigate(ReverieRoutes.ritualFocusRoute(ritualId, sessionIndex))
+                            },
+                            onOpenRitualBuilder = { ritualId ->
+                                navController.navigate(ReverieRoutes.ritualBuilderRoute(ritualId))
+                            },
+                            onOpenRitualHistory = { ritualId ->
+                                navController.navigate(ReverieRoutes.ritualHistoryRoute(ritualId))
+                            },
+                            onOpenAffirmations = { navController.navigate(ReverieRoutes.AFFIRMATIONS) },
+                            onOpenBreathingTimer = { navController.navigate(ReverieRoutes.BREATHING_TIMER) },
+                            onOpenAudioPlayer = { navController.navigate(ReverieRoutes.AUDIO_PLAYER) },
+                            onOpenReminders = { navController.navigate(ReverieRoutes.RITUAL_REMINDERS) },
+                        )
+                    }
+                    composable(ReverieRoutes.MIND_MOVIE) { MindMovieRoute() }
+                    composable(ReverieRoutes.JOURNAL) { JournalRoute() }
+                    composable(ReverieRoutes.TIME_CAPSULE) { TimeCapsuleRoute() }
+                    composable(ReverieRoutes.SETTINGS) {
+                        SettingsRoute(onBack = { navController.popBackStack() })
+                    }
+
+                    // Milestone 2 Rituals full-screen destinations (bottom bar hidden)
+                    composable(
+                        route = ReverieRoutes.RITUAL_FOCUS,
+                        arguments = listOf(
+                            navArgument("ritualId") { type = NavType.LongType },
+                            navArgument("sessionIndex") { type = NavType.IntType },
+                        ),
+                    ) {
+                        RitualFocusRoute(onExit = { navController.popBackStack() })
+                    }
+                    composable(
+                        route = ReverieRoutes.RITUAL_BUILDER,
+                        arguments = listOf(
+                            navArgument("ritualId") {
+                                type = NavType.LongType
+                                defaultValue = -1L
+                            },
+                        ),
+                    ) {
+                        RitualBuilderRoute(onBack = { navController.popBackStack() })
+                    }
+                    composable(
+                        route = ReverieRoutes.RITUAL_HISTORY,
+                        arguments = listOf(
+                            navArgument("ritualId") { type = NavType.LongType },
+                        ),
+                    ) {
+                        RitualHistoryRoute(
+                            onBack = { navController.popBackStack() },
+                            onCreateRitual = { navController.navigate(ReverieRoutes.ritualBuilderRoute(null)) },
+                            onEditRitual = { id -> navController.navigate(ReverieRoutes.ritualBuilderRoute(id)) },
+                        )
+                    }
+                    composable(ReverieRoutes.AFFIRMATIONS) {
+                        AffirmationsRoute(onBack = { navController.popBackStack() })
+                    }
+                    composable(ReverieRoutes.BREATHING_TIMER) {
+                        BreathingTimerRoute(onBack = { navController.popBackStack() })
+                    }
+                    composable(ReverieRoutes.AUDIO_PLAYER) {
+                        FrequencyAudioRoute(onBack = { navController.popBackStack() })
+                    }
+                    composable(ReverieRoutes.RITUAL_REMINDERS) {
+                        RitualRemindersRoute(
+                            onBack = { navController.popBackStack() },
+                            onEditRitual = { id -> navController.navigate(ReverieRoutes.ritualBuilderRoute(id)) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
