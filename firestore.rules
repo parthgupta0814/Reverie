@@ -1,0 +1,387 @@
+rules_version = '2';
+
+// Assumed Data Model (Database: reverie-db)
+// Every user's private backup lives strictly under /users/{userId}/...
+// Exact field schemas match FirestoreSyncService.kt 1:1 with strict hasOnly allowlists.
+//
+// - /users/{userId}: profile & non-sensitive preferences (uid immutable == userId)
+// - /users/{userId}/entitlements/{entitlementId}: SERVER-ONLY Pro entitlement state (owner read, all writes DENIED)
+// - /users/{userId}/journalEntries/{docId}: owner-only CRUD, bounded strings, immutable id & createdAtEpochMs
+// - /users/{userId}/rituals/{docId}: owner-only CRUD, bounded fields & ranges, immutable id
+// - /users/{userId}/ritualHistory/{docId}: owner-only CRUD, immutable id & ritualId
+// - /users/{userId}/affirmations/{docId}: owner-only CRUD, bounded text, immutable id & createdAtEpochMs
+// - /users/{userId}/dailyProgress/{dateIso}: owner-only CRUD, dateIso bound to document ID
+// - /users/{userId}/visionBoards/{docId}: metadata only (mediaSyncStatus), no raw binaries, immutable id & createdAtEpochMs
+// - /users/{userId}/timeCapsules/{capsuleId}: forward-only state machine, sealed content immutable, voice <= 15000ms
+// - /users/{userId}/timeCapsules/{capsuleId}/replies/{replyId}: immutable updates blocked; delete allowed solely for user/account deletion
+//
+// Access Matrix
+// - All private collections require isOwner(userId) (request.auth != null && request.auth.uid == userId).
+// - /users/{userId}/entitlements/{entitlementId}: read -> owner; create/update/delete -> false (server Admin SDK only).
+// - Default deny on all other paths.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() <= 320
+        && (email == '' || email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$"));
+    }
+
+    function isValidString(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] == null || data[key] is bool;
+    }
+
+    function isOptionalNumber(data, key, minVal, maxVal) {
+      return !(key in data) || (data[key] is number && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptionalIntBounded(data, key, minVal, maxVal) {
+      return !(key in data) || data[key] == null || (data[key] is int && data[key] >= minVal && data[key] <= maxVal);
+    }
+
+    function isOptionalIntMin(data, key, minVal) {
+      return !(key in data) || data[key] == null || (data[key] is int && data[key] >= minVal);
+    }
+
+    function uidNotModified() {
+      return (!('uid' in resource.data) && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid))
+        || ('uid' in resource.data && 'uid' in request.resource.data && request.resource.data.uid == resource.data.uid);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'isAnonymous', 'onboardingCompleted', 'themeMode', 'schemaVersion', 'updatedAtEpochMs'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'primaryIntention', 'customIntention',
+          'isAnonymous', 'onboardingCompleted', 'themeMode',
+          'remindersEnabled', 'audioEnabled',
+          'breathingMusicEnabled', 'breathingVoiceEnabled',
+          'breathingMusicVolume', 'breathingVoiceVolume',
+          'lastSyncedAtEpochMs', 'schemaVersion', 'updatedAtEpochMs'
+        ])
+        && data.uid == userId
+        && data.isAnonymous is bool
+        && data.onboardingCompleted is bool
+        && data.themeMode in ['WARM_LIGHT', 'SYSTEM', 'DARK']
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 100
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
+        && isOptionalString(data, 'displayName', 100)
+        && (!('email' in data) || data.email == null || isValidEmail(data.email))
+        && isOptionalString(data, 'primaryIntention', 64)
+        && isOptionalString(data, 'customIntention', 200)
+        && isOptionalBool(data, 'remindersEnabled')
+        && isOptionalBool(data, 'audioEnabled')
+        && isOptionalBool(data, 'breathingMusicEnabled')
+        && isOptionalBool(data, 'breathingVoiceEnabled')
+        && isOptionalNumber(data, 'breathingMusicVolume', 0, 1)
+        && isOptionalNumber(data, 'breathingVoiceVolume', 0, 1)
+        && isOptionalIntMin(data, 'lastSyncedAtEpochMs', 0);
+    }
+
+    function isValidJournalEntry(data) {
+      return data.keys().hasAll(['id', 'category', 'body', 'entryDateIso', 'isDraft', 'createdAtEpochMs', 'updatedAtEpochMs', 'version'])
+        && data.keys().hasOnly([
+          'id', 'category', 'title', 'body', 'moodTag', 'angelNumber',
+          'wentWellPrompt', 'tomorrowFocusPrompt', 'notes',
+          'entryDateIso', 'entryTime24h', 'emotionTagsCsv',
+          'isPinned', 'isDraft', 'createdAtEpochMs', 'updatedAtEpochMs', 'version'
+        ])
+        && data.id is int && data.id >= 0
+        && data.category in [
+          'angel_numbers', 'coincidences', 'meaningful_moments', 'daily_reflections',
+          'gratitude', 'reflection', 'manifestation', 'free_write'
+        ]
+        && isValidString(data.body, 20000)
+        && isValidString(data.entryDateIso, 20)
+        && data.isDraft is bool
+        && data.createdAtEpochMs is int && data.createdAtEpochMs >= 0
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
+        && data.version is int && data.version >= 1
+        && isOptionalString(data, 'title', 300)
+        && isOptionalString(data, 'moodTag', 64)
+        && isOptionalString(data, 'angelNumber', 20)
+        && isOptionalString(data, 'wentWellPrompt', 5000)
+        && isOptionalString(data, 'tomorrowFocusPrompt', 5000)
+        && isOptionalString(data, 'notes', 5000)
+        && isOptionalString(data, 'entryTime24h', 10)
+        && isOptionalString(data, 'emotionTagsCsv', 300)
+        && isOptionalBool(data, 'isPinned');
+    }
+
+    function isValidRitual(data) {
+      return data.keys().hasAll(['id', 'title', 'ritualType', 'updatedAtEpochMs', 'version'])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'ritualType', 'promptText', 'affirmationText',
+          'scheduledTimeOfDay', 'durationMinutes', 'isEnabled',
+          'repetitionsPerSession', 'sessionsPerDay', 'sessionNamesCsv', 'sessionRepetitionsCsv',
+          'scheduleDaysMask', 'reminderEnabled', 'reminderTimesCsv',
+          'startDateIso', 'endDateIso', 'updatedAtEpochMs', 'version'
+        ])
+        && data.id is int && data.id >= 0
+        && isValidString(data.title, 200)
+        && isValidString(data.ritualType, 64)
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
+        && data.version is int && data.version >= 1
+        && isOptionalString(data, 'description', 1000)
+        && isOptionalString(data, 'promptText', 2000)
+        && isOptionalString(data, 'affirmationText', 2000)
+        && isOptionalString(data, 'scheduledTimeOfDay', 32)
+        && isOptionalIntBounded(data, 'durationMinutes', 0, 480)
+        && isOptionalBool(data, 'isEnabled')
+        && isOptionalIntBounded(data, 'repetitionsPerSession', 0, 1000)
+        && isOptionalIntBounded(data, 'sessionsPerDay', 0, 24)
+        && isOptionalString(data, 'sessionNamesCsv', 1000)
+        && isOptionalString(data, 'sessionRepetitionsCsv', 200)
+        && isOptionalIntBounded(data, 'scheduleDaysMask', 0, 127)
+        && isOptionalBool(data, 'reminderEnabled')
+        && isOptionalString(data, 'reminderTimesCsv', 200)
+        && isOptionalString(data, 'startDateIso', 20)
+        && isOptionalString(data, 'endDateIso', 20);
+    }
+
+    function isValidRitualHistory(data) {
+      return data.keys().hasAll(['id', 'ritualId', 'dateIso', 'status', 'updatedAtEpochMs', 'version'])
+        && data.keys().hasOnly([
+          'id', 'ritualId', 'dateIso', 'status',
+          'sessionIndex', 'sessionName', 'targetRepetitions', 'completedRepetitions',
+          'updatedAtEpochMs', 'version'
+        ])
+        && data.id is int && data.id >= 0
+        && data.ritualId is int && data.ritualId >= 0
+        && isValidString(data.dateIso, 20)
+        && data.status in ['NOT_STARTED', 'IN_PROGRESS', 'PAUSED', 'COMPLETED', 'SKIPPED']
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
+        && data.version is int && data.version >= 1
+        && isOptionalIntBounded(data, 'sessionIndex', 0, 24)
+        && isOptionalString(data, 'sessionName', 100)
+        && isOptionalIntBounded(data, 'targetRepetitions', 0, 1000)
+        && isOptionalIntBounded(data, 'completedRepetitions', 0, 1000);
+    }
+
+    function isValidAffirmation(data) {
+      return data.keys().hasAll(['id', 'text', 'category', 'isFavorite', 'isCustom', 'updatedAtEpochMs', 'version'])
+        && data.keys().hasOnly(['id', 'text', 'category', 'isFavorite', 'isCustom', 'createdAtEpochMs', 'updatedAtEpochMs', 'version'])
+        && data.id is int && data.id >= 0
+        && isValidString(data.text, 1000)
+        && isValidString(data.category, 64)
+        && data.isFavorite is bool
+        && data.isCustom is bool
+        && isOptionalIntMin(data, 'createdAtEpochMs', 0)
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
+        && data.version is int && data.version >= 1;
+    }
+
+    function isValidDailyProgress(data, dateIsoPath) {
+      return data.keys().hasAll(['dateIso', 'completedRitualsCount', 'totalRitualsCount', 'updatedAtEpochMs', 'version'])
+        && data.keys().hasOnly([
+          'dateIso', 'completedRitualsCount', 'totalRitualsCount',
+          'intentionText', 'mindfulMinutes', 'updatedAtEpochMs', 'version'
+        ])
+        && isValidString(data.dateIso, 20)
+        && data.dateIso == dateIsoPath
+        && data.completedRitualsCount is int && data.completedRitualsCount >= 0 && data.completedRitualsCount <= 500
+        && data.totalRitualsCount is int && data.totalRitualsCount >= 0 && data.totalRitualsCount <= 500
+        && isOptionalString(data, 'intentionText', 500)
+        && isOptionalIntBounded(data, 'mindfulMinutes', 0, 1440)
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
+        && data.version is int && data.version >= 1;
+    }
+
+    function isValidVisionBoard(data) {
+      return data.keys().hasAll(['id', 'title', 'updatedAtEpochMs', 'version'])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'slideDurationSeconds',
+          'backgroundMusicTitle', 'backgroundMusicEnabled', 'repeatEnabled',
+          'slideCount', 'slidesMetaJson', 'mediaSyncStatus',
+          'createdAtEpochMs', 'updatedAtEpochMs', 'version'
+        ])
+        && data.id is int && data.id >= 0
+        && isValidString(data.title, 200)
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
+        && data.version is int && data.version >= 1
+        && isOptionalString(data, 'description', 1000)
+        && isOptionalIntBounded(data, 'slideDurationSeconds', 1, 60)
+        && isOptionalString(data, 'backgroundMusicTitle', 200)
+        && isOptionalBool(data, 'backgroundMusicEnabled')
+        && isOptionalBool(data, 'repeatEnabled')
+        && isOptionalIntBounded(data, 'slideCount', 0, 200)
+        && isOptionalString(data, 'slidesMetaJson', 30000)
+        && (!('mediaSyncStatus' in data) || data.mediaSyncStatus in ['LOCAL_ONLY', 'PENDING_UPLOAD', 'CLOUD_SYNCED'])
+        && isOptionalIntMin(data, 'createdAtEpochMs', 0);
+    }
+
+    function isValidTimeCapsule(data) {
+      return data.keys().hasAll(['id', 'title', 'body', 'unlockAtEpochMs', 'status', 'createdAtEpochMs', 'updatedAtEpochMs', 'version'])
+        && data.keys().hasOnly([
+          'id', 'title', 'lifeNowText', 'goalsText', 'body',
+          'presetType', 'unlockAtEpochMs', 'status', 'openingZoneId',
+          'hasVoiceNote', 'voiceRecordingDurationMs',
+          'sealedAtEpochMs', 'openedAtEpochMs',
+          'createdAtEpochMs', 'updatedAtEpochMs', 'version'
+        ])
+        && data.id is int && data.id >= 0
+        && isValidString(data.title, 300)
+        && isValidString(data.body, 20000)
+        && data.unlockAtEpochMs is int && data.unlockAtEpochMs >= 0
+        && data.status in ['DRAFT', 'SEALED', 'READY_TO_OPEN', 'OPENED']
+        && data.createdAtEpochMs is int && data.createdAtEpochMs >= 0
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
+        && data.version is int && data.version >= 1
+        && isOptionalString(data, 'lifeNowText', 15000)
+        && isOptionalString(data, 'goalsText', 15000)
+        && (!('presetType' in data) || data.presetType in ['DAYS_7', 'DAYS_30', 'DAYS_90', 'YEAR_1', 'CUSTOM'])
+        && isOptionalString(data, 'openingZoneId', 64)
+        && isOptionalBool(data, 'hasVoiceNote')
+        && isOptionalIntBounded(data, 'voiceRecordingDurationMs', 0, 15000)
+        && isOptionalIntMin(data, 'sealedAtEpochMs', 0)
+        && isOptionalIntMin(data, 'openedAtEpochMs', 0);
+    }
+
+    function isValidCapsuleStatusTransition(oldStatus, newStatus, unlockAtEpochMs) {
+      return (oldStatus == 'DRAFT' && newStatus in ['DRAFT', 'SEALED'])
+        || (oldStatus == 'SEALED' && newStatus == 'SEALED')
+        || (oldStatus == 'SEALED' && newStatus in ['READY_TO_OPEN', 'OPENED'] && request.time.toMillis() >= unlockAtEpochMs)
+        || (oldStatus == 'READY_TO_OPEN' && newStatus in ['READY_TO_OPEN', 'OPENED'])
+        || (oldStatus == 'OPENED' && newStatus == 'OPENED');
+    }
+
+    function isValidCapsuleReply(data, capsuleId) {
+      return capsuleId.matches('^[0-9]+$')
+        && data.keys().hasAll(['id', 'capsuleId', 'body', 'createdAtEpochMs'])
+        && data.keys().hasOnly(['id', 'capsuleId', 'body', 'createdAtEpochMs'])
+        && data.id is int && data.id >= 0
+        && data.capsuleId is int && data.capsuleId == int(capsuleId)
+        && isValidString(data.body, 10000)
+        && data.createdAtEpochMs is int && data.createdAtEpochMs >= 0;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserProfile(request.resource.data, userId);
+      allow update: if isOwner(userId) && isValidUserProfile(request.resource.data, userId) && uidNotModified();
+      allow delete: if isOwner(userId);
+
+      // Server-only Pro entitlement state: client can read own status only, NEVER write or escalate
+      match /entitlements/{entitlementId} {
+        allow get, list: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      match /journalEntries/{docId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidJournalEntry(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidJournalEntry(request.resource.data)
+          && areImmutableFieldsUnchanged(['id', 'createdAtEpochMs']);
+      }
+
+      match /rituals/{docId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidRitual(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidRitual(request.resource.data)
+          && areImmutableFieldsUnchanged(['id']);
+      }
+
+      match /ritualHistory/{docId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidRitualHistory(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidRitualHistory(request.resource.data)
+          && areImmutableFieldsUnchanged(['id', 'ritualId']);
+      }
+
+      match /affirmations/{docId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidAffirmation(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidAffirmation(request.resource.data)
+          && areImmutableFieldsUnchanged(['id', 'createdAtEpochMs']);
+      }
+
+      match /dailyProgress/{dateIso} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDailyProgress(request.resource.data, dateIso);
+        allow update: if isOwner(userId)
+          && isValidDailyProgress(request.resource.data, dateIso)
+          && areImmutableFieldsUnchanged(['dateIso']);
+      }
+
+      match /visionBoards/{docId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidVisionBoard(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidVisionBoard(request.resource.data)
+          && areImmutableFieldsUnchanged(['id', 'createdAtEpochMs']);
+      }
+
+      match /timeCapsules/{capsuleId} {
+        allow get, list: if isOwner(userId);
+        // Allow user-owned deletion so GDPR / Play Store account deletion succeeds cleanly
+        allow delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isValidTimeCapsule(request.resource.data)
+          && (
+            request.resource.data.status in ['DRAFT', 'SEALED']
+            || (request.resource.data.status in ['READY_TO_OPEN', 'OPENED']
+              && request.time.toMillis() >= request.resource.data.unlockAtEpochMs)
+          );
+        allow update: if isOwner(userId)
+          && isValidTimeCapsule(request.resource.data)
+          && isValidCapsuleStatusTransition(
+            resource.data.get('status', 'DRAFT'),
+            request.resource.data.status,
+            resource.data.get('unlockAtEpochMs', 0)
+          )
+          && (
+            resource.data.get('status', 'DRAFT') == 'DRAFT'
+            || areImmutableFieldsUnchanged([
+              'id', 'title', 'lifeNowText', 'goalsText', 'body',
+              'presetType', 'unlockAtEpochMs', 'openingZoneId',
+              'hasVoiceNote', 'voiceRecordingDurationMs', 'sealedAtEpochMs', 'createdAtEpochMs'
+            ])
+          )
+          && (
+            resource.data.get('status', 'DRAFT') != 'OPENED'
+            || areImmutableFieldsUnchanged(['openedAtEpochMs'])
+          );
+
+        match /replies/{replyId} {
+          allow get, list: if isOwner(userId);
+          // Delete allowed for user/account deletion; updates are strictly forbidden (immutable replies)
+          allow delete: if isOwner(userId);
+          allow create: if isOwner(userId)
+            && isValidCapsuleReply(request.resource.data, capsuleId)
+            && exists(/databases/$(database)/documents/users/$(userId)/timeCapsules/$(capsuleId));
+          allow update: if false;
+        }
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

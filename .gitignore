@@ -40,3 +40,13 @@ captures/
 *.log
 .DS_Store
 Thumbs.db
+
+# Private credentials & service account keys (never commit)
+*service-account*.json
+*adminsdk*.json
+*.pem
+*.p12
+*.key
+.env
+.env.*
+

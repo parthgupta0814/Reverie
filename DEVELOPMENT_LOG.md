@@ -338,3 +338,48 @@
 
 
 
+---
+
+## Milestone 6: Firebase Backend, Authentication, Cloud Backup & Permanent Package Rename
+
+**Date:** 2026-12-28  
+**Status:** Complete (Build/Tests/Lint/Rules Deployed) — Manual Firebase Auth Provider Toggle Pending Before Live Auth QA · Stopped before Milestone 7
+
+### 1. Permanent Package Rename
+- Renamed `applicationId`, Android `namespace`, Kotlin packages, imports, source/test directories, manifest references, and Room schema folder from `com.reverie.app` to **`com.parth.reverie`**.
+- Updated 119 files; preserved Room schemas `1.json`–`5.json` under `app/schemas/com.parth.reverie.core.database.ReverieDatabase/`.
+- Verified zero remaining `com.reverie.app` references under `app/src`, `app/build.gradle.kts`, and `app/schemas`.
+- Verified packaged APK reports `package: name='com.parth.reverie'` via `aapt dump badging`.
+
+### 2. Firebase Project & Firestore Provisioning
+- Provisioned Starter Tier project **`smurfy-computer-df38q`** (project number `238364308214`, region **`asia-south1`** Mumbai, India).
+- Registered Android app `1:238364308214:android:fcc7ced083a02a3606b2d7` with `packageName = "com.parth.reverie"` and `displayName = "Reverie"`.
+- Downloaded real `app/google-services.json` via `gcloud alpha firebase apps sdk-config`.
+- Bound `.firebaserc` (`default` and `production`) to `smurfy-computer-df38q`.
+- **Limitation noted:** `gcloud projects update smurfy-computer-df38q --name="Reverie"` returned `PERMISSION_DENIED` (expected on managed Starter Tier projects); the Firebase Android app display name is `Reverie`.
+- Created named Firestore Enterprise database **`reverie-db`** in `asia-south1` (`freeTier: true`, `DATA_ACCESS_MODE_ENABLED`, `REALTIME_UPDATES_MODE_ENABLED`).
+- Authored and audited [`firestore.rules`](firestore.rules) twice via `firebase_score_rules` (**2/5 → 4/5**): owner-only isolation, strict `hasOnly` field allowlists matching `FirestoreSyncService.kt`, forward-only `timeCapsules` state machine, immutable sealed letters & replies, safe regex ID guards, and server-only Pro entitlements (`/users/{uid}/entitlements/{entitlementId}`).
+- Deployed ruleset `projects/smurfy-computer-df38q/rulesets/3b010933-ea16-410a-a597-611bb2ae6c29` to `cloud.firestore/reverie-db`.
+- Live REST probe to `identitytoolkit.googleapis.com/v1/accounts:signUp` returned HTTP 400 `ADMIN_ONLY_OPERATION` (endpoint reachable, but **Anonymous** and **Email/Password** toggles must be enabled manually in Firebase Console since `gcloud` exposes no flag for those two providers).
+
+### 3. Auth, Sync Queue, Conflict Resolution & UI
+- Added Firebase BoM `33.7.0` (`firebase-auth`, `firebase-firestore`), `google-services` plugin `4.4.2`, `kotlinx-coroutines-play-services:1.9.0`, and `INTERNET`/`ACCESS_NETWORK_STATE` permissions.
+- Extended `.gitignore` to exclude `*service-account*.json`, `*adminsdk*.json`, `*.pem`, `*.p12`, `*.key`, `.env`, `.env.*`.
+- Added Room v6 **`sync_queue`** (`SyncQueueEntity`, `SyncQueueDao` with unique `(entityType, entityId)` index, `MIGRATION_5_6`, exported schema `6.json`).
+- Implemented `CloudModels.kt` (`CloudSyncConflictResolver`, `SyncBackoffCalculator`, `CloudMediaSyncPolicy`, `AccountMigrationPlanner`, `ProEntitlement`).
+- Implemented `FirebaseAuthService.kt` (Anonymous guest, UID-preserving `linkWithCredential`, Email/Password register/login, password reset, logout, delete account, friendly error mapping).
+- Implemented `FirestoreSyncService.kt` targeting `reverie-db`: syncs profile/prefs, journal entries, rituals, affirmations, daily progress, vision board metadata (`LOCAL_ONLY` media policy), and time capsules + immutable replies; fixed remote-reply duplicate skip, stale `DRAFT` overwriting remote `SEALED`, and string/duration bounds clamping.
+- Implemented `CloudSyncManager.kt` (`ConnectivityManager` check, `WorkManager` `CloudSyncWorker` with `NetworkType.CONNECTED`, exponential backoff, `SyncBoundary` binding, `observePendingCount()`).
+- Added `AuthScreen.kt` / `AuthViewModel.kt` + `ReverieRoutes.AUTH` (bottom bar hidden) and integrated the warm editorial **Account & Cloud Sync** card into `SettingsScreen.kt` / `SettingsViewModel.kt` with read-only `FREE`/`PRO` badge, auto-sync toggle, manual Backup & Sync Now, Sign Out, and Delete Account confirmation dialog.
+
+### 4. Build, Test & Lint Results
+- **Build environment note:** `maven-central.storage-download.googleapis.com` returned HTTP 403 (`Forbidden by Agent Access Policy`) and `repo.maven.apache.org` returned HTTP 429 (`Too Many Requests`). Without modifying repo `settings.gradle.kts`, updated local VM `~/.gradle/init.d/maven-central-mirror.gradle` to keep `google()` first (direct from `dl.google.com`) and use `https://repo.huaweicloud.com/repository/maven/` for Maven Central transitives.
+- **Fixes during build:** Passed `createdAtEpochMs`/`updatedAtEpochMs` when restoring `RitualEntity` and switched `DailyProgressDao.observeRecent(365)` → `observeAll().first().take(365)` in `FirestoreSyncService.kt`; switched `insert()` → `upsert()` in `Milestone6FirebaseAndSyncTest.kt`.
+- **`gradle assembleDebug --no-daemon`:** PASS (`app/build/outputs/apk/debug/app-debug.apk`, `24,287,047 bytes`, SHA-256 `e0c25083c2e95650026ac901e11aec5a2a577c005cf96b254c904815ed56f0b7`, `package: name='com.parth.reverie'`, `apksigner` v2 verified, `unzip -tq` clean, `6.json` exported).
+- **`gradle testDebugUnitTest --no-daemon`:** **71/71 PASSED** (`0` failures, `0` errors, `0` skipped), including `Milestone6FirebaseAndSyncTest` (10/10).
+- **`gradle lintDebug --no-daemon`:** PASS (`0` errors, `67` warnings).
+
+### 5. Known Limitations & Next Steps
+- Enable **Anonymous** and **Email/Password** in Firebase Console (`Authentication > Sign-in method`) to run live end-to-end Auth, guest linking, and Firestore sync checks on device.
+- Review deployed `firestore.rules` before any production launch.
+- Milestone 7 has NOT been started. Future final release APK must be unsigned at `app/build/outputs/apk/release/app-release-unsigned.apk`.

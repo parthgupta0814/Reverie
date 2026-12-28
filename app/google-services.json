@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "238364308214",
+    "project_id": "smurfy-computer-df38q",
+    "storage_bucket": "smurfy-computer-df38q.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:238364308214:android:fcc7ced083a02a3606b2d7",
+        "android_client_info": {
+          "package_name": "com.parth.reverie"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "238364308214-6bvbc987tls8pcn9rabk5nk8vp237qhh.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAY7yHRIeBHBNtJC94HuvIqrnWfOZRwct0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "238364308214-6bvbc987tls8pcn9rabk5nk8vp237qhh.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -5,14 +5,15 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+    alias(libs.plugins.google.services)
 }
 
 android {
-    namespace = "com.reverie.app"
+    namespace = "com.parth.reverie"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.reverie.app"
+        applicationId = "com.parth.reverie"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -91,6 +92,11 @@ dependencies {
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.kotlinx.coroutines.play.services)
+
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)
