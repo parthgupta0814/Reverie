@@ -23,6 +23,8 @@ import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.parth.reverie.core.designsystem.components.BottomNavigationBar
+import com.parth.reverie.features.admin.AdminDashboardRoute
+import com.parth.reverie.features.admin.AdminUserDetailRoute
 import com.parth.reverie.features.auth.AuthRoute
 import com.parth.reverie.features.journal.JournalRoute
 import com.parth.reverie.features.journal.calendar.JournalCalendarRoute
@@ -206,7 +208,24 @@ fun ReverieApp(
                         SettingsRoute(
                             onBack = { navController.popBackStack() },
                             onOpenRitualReminders = { navController.navigate(ReverieRoutes.RITUAL_REMINDERS) },
+                            onOpenAdminDashboard = { navController.navigate(ReverieRoutes.ADMIN_DASHBOARD) },
                         )
+                    }
+
+                    // Admin analytics destinations (server-authorized, bottom bar hidden)
+                    composable(ReverieRoutes.ADMIN_DASHBOARD) {
+                        AdminDashboardRoute(
+                            onBack = { navController.popBackStack() },
+                            onOpenUserDetail = { uid ->
+                                navController.navigate(ReverieRoutes.adminUserDetailRoute(uid))
+                            },
+                        )
+                    }
+                    composable(
+                        route = ReverieRoutes.ADMIN_USER_DETAIL,
+                        arguments = listOf(navArgument("uid") { type = NavType.StringType }),
+                    ) {
+                        AdminUserDetailRoute(onBack = { navController.popBackStack() })
                     }
 
                     // Milestone 2 Rituals full-screen destinations (bottom bar hidden)

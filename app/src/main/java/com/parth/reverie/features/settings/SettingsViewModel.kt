@@ -3,6 +3,7 @@ package com.parth.reverie.features.settings
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.parth.reverie.core.firebase.AdminAnalyticsRepository
 import com.parth.reverie.core.firebase.CloudSyncManager
 import com.parth.reverie.core.firebase.ProfileAvatarManager
 import com.parth.reverie.core.firebase.ReverieAuthService
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -36,6 +39,7 @@ data class SettingsUiState(
     val isPreparingAvatar: Boolean = false,
     val hasNotificationPermission: Boolean = true,
     val systemNotificationsEnabled: Boolean = true,
+    val isAdmin: Boolean = false,
 )
 
 private data class SettingsFeedback(
@@ -56,17 +60,35 @@ class SettingsViewModel @Inject constructor(
     private val cloudSyncManager: CloudSyncManager,
     private val avatarManager: ProfileAvatarManager,
     private val dailyReminderScheduler: DailyReminderScheduler,
+    private val adminAnalyticsRepository: AdminAnalyticsRepository,
 ) : ViewModel() {
 
     private val feedback = MutableStateFlow(SettingsFeedback())
     private val permissionTick = MutableStateFlow(0)
+    private val isAdminFlow = MutableStateFlow(false)
+
+    init {
+        viewModelScope.launch {
+            authService.observeAuthState()
+                .map { it.uid }
+                .distinctUntilChanged()
+                .collect { uid ->
+                    isAdminFlow.value = if (uid.isNullOrBlank()) {
+                        false
+                    } else {
+                        adminAnalyticsRepository.isCurrentUserVerifiedAdmin(forceRefreshToken = false)
+                    }
+                }
+        }
+    }
 
     val uiState: StateFlow<SettingsUiState> = combine(
         observePreferencesUseCase(),
         authService.observeAuthState(),
         feedback,
         permissionTick,
-    ) { prefs, account, fb, _ ->
+        isAdminFlow,
+    ) { prefs, account, fb, _, isAdmin ->
         SettingsUiState(
             preferences = prefs,
             accountState = account,
@@ -78,6 +100,7 @@ class SettingsViewModel @Inject constructor(
             isPreparingAvatar = fb.isPreparingAvatar,
             hasNotificationPermission = dailyReminderScheduler.hasNotificationPermission(),
             systemNotificationsEnabled = dailyReminderScheduler.areSystemNotificationsEnabled(),
+            isAdmin = isAdmin,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -86,6 +109,7 @@ class SettingsViewModel @Inject constructor(
             accountState = authService.currentState,
             hasNotificationPermission = dailyReminderScheduler.hasNotificationPermission(),
             systemNotificationsEnabled = dailyReminderScheduler.areSystemNotificationsEnabled(),
+            isAdmin = false,
         ),
     )
 

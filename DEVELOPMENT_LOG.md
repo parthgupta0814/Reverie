@@ -425,3 +425,45 @@
   - Size: **`3,597,583 bytes`**
   - SHA-256: `4401550a2c4829a9582a75f05f4a3b362c5365e11645e1df6ac83a6409c9f8fc`
   - `unzip -tq`: clean; `apksigner verify`: `DOES NOT VERIFY / Missing META-INF/MANIFEST.MF`; zero signing certs in `META-INF/` (genuinely unsigned).
+
+---
+
+## Feature Polish & Admin Analytics Implementation
+
+**Date:** 2026-12-28  
+**Status:** Complete — Built, Tested, Linted, Rules Deployed & Verified
+
+### 1. Guided Breathing UI Cleanup
+- Removed `"Warm ambient pad · smooth fade in/out"` subtitle under **Background music** in `BreathingTimerScreen.kt` (kept title, toggle, slider, and ambient music engine intact).
+- Removed the **Breathing animation** (`"Disable for reduced motion"`) toggle from `BreathingTimerScreen.kt` and removed `animationsEnabled` / `toggleAnimations()` from `BreathingTimerViewModel.kt`; breathing circle animation is now always enabled.
+
+### 2. Native Mind Movie MP4 Export
+- Added `features/mindmovie/export/MindMovieExportModels.kt` (pure testable `ExportResolutionSelector`, `ExportFrameLayoutCalculator`, `ExportPcmAudioMixer`, `ExportFileNameHelper`, and `MindMovieExportState`).
+- Added `features/mindmovie/export/MindMovieMp4Exporter.kt` (`MediaCodec` H.264/AAC + `MediaMuxer` + `MediaExtractor` + `Surface` Canvas rendering):
+  - Negotiates 1080p first (`1920x1080` Landscape / `1080x1920` Portrait) with graceful fallback to 720p / 540p.
+  - Preserves exact image aspect ratios (`Fit` placement — zero stretching), subtle Ken Burns zoom, slide crossfades, serif affirmation fade-in overlays, and optional dark celestial cards for text-only slides.
+  - Decodes at most 2 bitmaps concurrently and streams/mixes 44.1 kHz stereo PCM audio via bounded temp files with smooth `~25%` background music ducking during voiceovers and headroom clamping.
+  - Saves to `Movies/Reverie` via `MediaStore` (`IS_PENDING` on API 29+, zero storage permissions needed on Android 10+; legacy `maxSdkVersion="28"` fallback on Android 8–9).
+  - Pre-checks `StatFs` free space, prevents duplicate exports, supports cooperative cancellation deleting partial outputs, and deterministically releases all codecs/muxer/extractors/surfaces/bitmaps.
+- Enabled `MindMovieExportCapability.IS_AVAILABLE = true` and wired Export MP4 button, overflow menu entry, Landscape/Portrait orientation selector, progress percentage + Cancel Export dialog, Success dialog (**Preview** / **Share** / saved path), and Error dialog in `BoardDetailViewModel.kt` & `BoardDetailScreen.kt`.
+
+### 3. Firebase Admin Authorization, Activity Tracking & Dashboard
+- Added `domain/models/AdminAnalyticsModels.kt` (`AdminConstants`, `AdminAnalyticsCalculator` computing distinct-UID DAU/WAU/MAU, 14-day DAU/WAU/MAU/registration trends, individual active-day summaries, and monthly calendar heatmap grids).
+- Added `core/firebase/ActivityTracker.kt` (tracks authenticated login/registration and throttled 30-min foreground session starts with `FieldValue.serverTimestamp()` + offline `WorkManager` retry; zero tracking of anonymous users or screen-by-screen navigation).
+- Added `core/firebase/AdminAnalyticsRepository.kt` (verifies signed Firebase Auth ID token claims, queries ONLY `/admin_user_directory` and `/user_activity/{uid}/days` / `collectionGroup("days")`, with graceful per-user fallback if collection-group index is unavailable; ZERO access to private user content).
+- Updated `firestore.rules` with server-side `isAdmin()` (`email_verified == true && (admin == true || email == 'parthgupta0814@gmail.com')`) and deployed live to `cloud.firestore/reverie-db` (**ruleset `projects/smurfy-computer-df38q/rulesets/2a46f21f-28a5-4cc2-b210-003cccf9529a`**). Added `firestore.indexes.json` and optional standalone `admin_scripts/set_admin_claim.js` (outside `app/`, zero secrets).
+- Built warm editorial `AdminDashboardScreen.kt` / `AdminDashboardViewModel.kt` (2×2 KPI cards, Compose `Canvas` real-data charts, email search, recent activity list) and `AdminUserDetailScreen.kt` / `AdminUserDetailViewModel.kt` (summary stats + interactive monthly heatmap calendar with tap-date timestamp inspection).
+- Gated **Admin Dashboard** entry in `SettingsScreen.kt` strictly on verified `isAdmin`, hid bottom navigation on admin routes in `ReverieRoutes.kt` / `ReverieNavHost.kt`, wired `ActivityTracker` into `AuthViewModel` / `MainViewModel` / `MainActivity.onStart()`, and cleaned up analytics docs inside `FirestoreSyncService.deleteAllUserCloudData()`.
+
+### 4. Build, Test, Lint & APK Verification
+- **Fixes during build:** Bound immutable `activeMuxer` reference inside `MindMovieMp4Exporter.kt` lambdas to satisfy Kotlin smart-cast rules; updated `Milestone3MindMovieTest.kt` to verify `IS_AVAILABLE == true`; added `FeaturePolishAndAdminTest.kt` (13 tests).
+- **`assembleDebug`:** PASS — `app/build/outputs/apk/debug/app-debug.apk` (**`24,781,723 bytes`**, SHA-256 `8d935da063f51f31d22ecfc2b681f4c97bbf8e5737891ec51c530f016ffa6942`).
+- **`testDebugUnitTest`:** **90/90 PASSED** (`0` failures, `0` errors, `0` skipped).
+- **`lintDebug` & `lintVitalRelease`:** PASS (`0` errors, `78` warnings).
+- **`assembleRelease` (unsigned):** PASS — `app/build/outputs/apk/release/app-release-unsigned.apk`
+  - Package: `com.parth.reverie` (`versionCode = 2`, `versionName = "0.6.1"`, `minSdk = 26`, `targetSdk = 35`)
+  - Size: **`3,663,163 bytes`**
+  - SHA-256: `87c04f1c5964734ef012f1adc17d0bc8d9eb341212ebbfe1518ee8f77c8c9710`
+  - Verification: ZIP clean, `apksigner verify` confirms `Missing META-INF/MANIFEST.MF` (genuinely unsigned).
+- **Honest QA Note:** Hardware `MediaCodec`/`MediaMuxer` MP4 export and live Google Sign-In/admin JWT verification require on-device QA (no emulator/device/hardware encoder in this VM).
+

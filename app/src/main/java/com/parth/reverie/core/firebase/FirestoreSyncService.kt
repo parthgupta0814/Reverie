@@ -642,5 +642,18 @@ class FirestoreSyncService @Inject constructor(
             capsuleDoc.reference.delete().await()
         }
         userRef.delete().await()
+
+        // Also remove privacy-safe analytics metadata for GDPR/account deletion
+        runCatching {
+            val activityRef = firestore.collection(com.parth.reverie.domain.models.AdminConstants.COLLECTION_USER_ACTIVITY).document(uid)
+            val daysSnap = activityRef.collection(com.parth.reverie.domain.models.AdminConstants.SUBCOLLECTION_DAYS).get().await()
+            daysSnap.documents.forEach { it.reference.delete().await() }
+        }
+        runCatching {
+            firestore.collection(com.parth.reverie.domain.models.AdminConstants.COLLECTION_ADMIN_USER_DIRECTORY)
+                .document(uid)
+                .delete()
+                .await()
+        }
     }
 }

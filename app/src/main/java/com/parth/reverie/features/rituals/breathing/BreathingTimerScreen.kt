@@ -90,7 +90,6 @@ fun BreathingTimerRoute(
         onStartOrResume = viewModel::startOrResume,
         onPause = { viewModel.pause(fromAudioFocusLoss = false) },
         onStop = { viewModel.stop(gentleFade = true) },
-        onToggleAnimations = viewModel::toggleAnimations,
         onMusicEnabledChanged = viewModel::setMusicEnabled,
         onMusicVolumeChanged = viewModel::setMusicVolume,
         onVoiceEnabledChanged = viewModel::setVoiceEnabled,
@@ -106,14 +105,13 @@ fun BreathingTimerScreen(
     onStartOrResume: () -> Unit,
     onPause: () -> Unit,
     onStop: () -> Unit,
-    onToggleAnimations: () -> Unit,
     onMusicEnabledChanged: (Boolean) -> Unit,
     onMusicVolumeChanged: (Float) -> Unit,
     onVoiceEnabledChanged: (Boolean) -> Unit,
     onVoiceVolumeChanged: (Float) -> Unit,
 ) {
     val extended = ReverieThemeDefaults.colors
-    val circleScale = if (uiState.animationsEnabled) uiState.phaseSnapshot.scaleFraction else 0.78f
+    val circleScale = uiState.phaseSnapshot.scaleFraction
 
     Box(
         modifier = Modifier
@@ -324,18 +322,11 @@ fun BreathingTimerScreen(
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Column {
-                            Text(
-                                text = "Background music",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
-                            Text(
-                                text = "Warm ambient pad · smooth fade in/out",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                        Text(
+                            text = "Background music",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
                     }
                     Switch(
                         checked = uiState.musicEnabled,
@@ -423,39 +414,6 @@ fun BreathingTimerScreen(
                             thumbColor = extended.accent,
                             activeTrackColor = extended.gold,
                             inactiveTrackColor = extended.progressTrack,
-                        ),
-                    )
-                }
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = ReverieSpacing.sm),
-                    color = extended.divider,
-                )
-
-                // Reduced motion toggle
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Breathing animation",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                        Text(
-                            text = "Disable for reduced motion",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = uiState.animationsEnabled,
-                        onCheckedChange = { onToggleAnimations() },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = extended.secondaryBackground,
-                            checkedTrackColor = extended.accent,
                         ),
                     )
                 }

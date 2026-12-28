@@ -29,7 +29,6 @@ data class BreathingTimerUiState(
     val status: BreathingStatus = BreathingStatus.IDLE,
     val remainingSeconds: Long = 5 * 60L,
     val phaseSnapshot: BreathingPhaseSnapshot = BreathingCycleCalculator.snapshotAtElapsedMs(0L),
-    val animationsEnabled: Boolean = true,
     val musicEnabled: Boolean = true,
     val voiceEnabled: Boolean = true,
     val musicVolume: Float = 0.65f,
@@ -98,10 +97,6 @@ class BreathingTimerViewModel @Inject constructor(
                 interruptedByAudioFocus = false,
             )
         }
-    }
-
-    fun toggleAnimations() {
-        _uiState.update { it.copy(animationsEnabled = !it.animationsEnabled) }
     }
 
     fun setMusicEnabled(enabled: Boolean) {

@@ -31,6 +31,45 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Strict server-side admin check:
+    // - Requires verified email matching the designated administrator OR custom claim admin == true.
+    // - Admin NEVER receives read access to private user collections (/users/{uid}/...).
+    function isAdmin() {
+      return isAuthenticated()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.admin == true
+          || request.auth.token.email == 'parthgupta0814@gmail.com'
+        );
+    }
+
+    function isValidAdminUserDirectory(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'emailLower', 'createdAtEpochMs', 'lastActiveEpochMs', 'lastActiveDateIso', 'totalActiveDays'])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'emailLower', 'photoUrl',
+          'createdAtEpochMs', 'lastActiveEpochMs', 'lastActiveDateIso', 'totalActiveDays'
+        ])
+        && data.uid == userId
+        && isValidEmail(data.email)
+        && data.emailLower is string && data.emailLower.size() <= 320
+        && data.createdAtEpochMs is int && data.createdAtEpochMs >= 0
+        && data.lastActiveEpochMs is int && data.lastActiveEpochMs >= 0
+        && data.lastActiveDateIso is string && data.lastActiveDateIso.size() <= 16
+        && data.totalActiveDays is int && data.totalActiveDays >= 0 && data.totalActiveDays <= 100000
+        && isOptionalString(data, 'displayName', 100)
+        && isOptionalString(data, 'photoUrl', 80000);
+    }
+
+    function isValidActivityDay(data, userId, dateIsoPath) {
+      return data.keys().hasAll(['uid', 'dateIso', 'firstSeenAt', 'lastSeenAt', 'sessionCount', 'lastEventType', 'timezoneId'])
+        && data.keys().hasOnly(['uid', 'dateIso', 'firstSeenAt', 'lastSeenAt', 'sessionCount', 'lastEventType', 'timezoneId'])
+        && data.uid == userId
+        && data.dateIso is string && data.dateIso == dateIsoPath && data.dateIso.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.sessionCount is int && data.sessionCount >= 1 && data.sessionCount <= 5000
+        && data.lastEventType in ['LOGIN', 'APP_FOREGROUND']
+        && data.timezoneId is string && data.timezoneId.size() <= 64;
+    }
+
     function isValidEmail(email) {
       return email is string
         && email.size() <= 320
@@ -384,6 +423,37 @@ service cloud.firestore {
           allow update: if false;
         }
       }
+    }
+
+    // Privacy-safe admin directory (no private user content)
+    match /admin_user_directory/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidAdminUserDirectory(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && isValidAdminUserDirectory(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['uid', 'createdAtEpochMs']);
+      allow delete: if isOwner(userId);
+    }
+
+    // Privacy-safe daily activity tracking (enforces server timestamps to prevent backdating)
+    match /user_activity/{userId}/days/{dateIso} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId)
+        && isValidActivityDay(request.resource.data, userId, dateIso)
+        && request.resource.data.firstSeenAt == request.time
+        && request.resource.data.lastSeenAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidActivityDay(request.resource.data, userId, dateIso)
+        && areImmutableFieldsUnchanged(['uid', 'dateIso', 'firstSeenAt'])
+        && request.resource.data.lastSeenAt == request.time;
+      allow delete: if isOwner(userId);
+    }
+
+    // Admin-only collection group read for cross-user DAU/WAU/MAU calculations
+    match /{path=**}/days/{dateIso} {
+      allow list: if isAdmin();
     }
 
     // Default deny everything else

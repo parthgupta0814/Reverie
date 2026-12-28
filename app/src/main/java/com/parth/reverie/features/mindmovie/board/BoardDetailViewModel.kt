@@ -6,9 +6,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.parth.reverie.core.audio.MindMovieAudioMixer
 import com.parth.reverie.core.media.LocalMediaManager
+import com.parth.reverie.domain.models.MindMovieOrientation
 import com.parth.reverie.domain.models.VisionBoardDetail
 import com.parth.reverie.domain.repositories.VisionBoardRepository
+import com.parth.reverie.features.mindmovie.export.MindMovieExportState
+import com.parth.reverie.features.mindmovie.export.MindMovieMp4Exporter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +28,7 @@ data class BoardDetailUiState(
     val isPreviewingMusic: Boolean = false,
     val isDeleted: Boolean = false,
     val statusMessage: String? = null,
+    val exportState: MindMovieExportState = MindMovieExportState.Idle,
 )
 
 @HiltViewModel
@@ -32,6 +37,7 @@ class BoardDetailViewModel @Inject constructor(
     private val visionBoardRepository: VisionBoardRepository,
     private val localMediaManager: LocalMediaManager,
     private val audioMixer: MindMovieAudioMixer,
+    private val mp4Exporter: MindMovieMp4Exporter,
 ) : ViewModel() {
 
     private val boardId: Long = savedStateHandle.get<Long>("boardId")
@@ -42,8 +48,10 @@ class BoardDetailViewModel @Inject constructor(
     private val isPreviewingMusic = MutableStateFlow(false)
     private val isDeleted = MutableStateFlow(false)
     private val statusMessage = MutableStateFlow<String?>(null)
+    private val exportState = MutableStateFlow<MindMovieExportState>(MindMovieExportState.Idle)
+    private var exportJob: Job? = null
 
-    val uiState: StateFlow<BoardDetailUiState> = combine(
+    private val baseState = combine(
         visionBoardRepository.observeBoardDetail(boardId),
         isImporting,
         isPreviewingMusic,
@@ -58,6 +66,13 @@ class BoardDetailViewModel @Inject constructor(
             isDeleted = deleted,
             statusMessage = msg,
         )
+    }
+
+    val uiState: StateFlow<BoardDetailUiState> = combine(
+        baseState,
+        exportState,
+    ) { base, exp ->
+        base.copy(exportState = exp)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -238,6 +253,46 @@ class BoardDetailViewModel @Inject constructor(
         }
     }
 
+    fun startExport(orientation: MindMovieOrientation) {
+        val detail = uiState.value.detail ?: return
+        if (detail.slides.isEmpty()) {
+            exportState.value = MindMovieExportState.Error("Add at least one slide before exporting.")
+            return
+        }
+        // Duplicate export guard
+        if (exportJob?.isActive == true || exportState.value is MindMovieExportState.Exporting) {
+            return
+        }
+        stopMusicPreview()
+        exportState.value = MindMovieExportState.Exporting(
+            progressPercent = 1,
+            phaseLabel = "Preparing export...",
+        )
+        exportJob = viewModelScope.launch {
+            val result = mp4Exporter.export(
+                detail = detail,
+                orientation = orientation,
+                onProgress = { progress ->
+                    exportState.value = progress
+                },
+            )
+            exportState.value = result
+        }
+    }
+
+    fun cancelExport() {
+        mp4Exporter.requestCancel()
+        exportJob?.cancel()
+        exportJob = null
+        exportState.value = MindMovieExportState.Cancelled
+    }
+
+    fun clearExportState() {
+        if (exportState.value !is MindMovieExportState.Exporting) {
+            exportState.value = MindMovieExportState.Idle
+        }
+    }
+
     fun clearStatus() {
         statusMessage.value = null
     }
@@ -245,5 +300,7 @@ class BoardDetailViewModel @Inject constructor(
     override fun onCleared() {
         super.onCleared()
         stopMusicPreview()
+        mp4Exporter.requestCancel()
+        exportJob?.cancel()
     }
 }

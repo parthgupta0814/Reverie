@@ -90,6 +90,7 @@ import kotlin.math.roundToInt
 fun SettingsRoute(
     onBack: () -> Unit,
     onOpenRitualReminders: () -> Unit,
+    onOpenAdminDashboard: () -> Unit,
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -127,6 +128,7 @@ fun SettingsRoute(
         uiState = uiState,
         onBack = onBack,
         onOpenRitualReminders = onOpenRitualReminders,
+        onOpenAdminDashboard = onOpenAdminDashboard,
         onPickAvatar = {
             photoPicker.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -172,6 +174,7 @@ fun SettingsScreen(
     uiState: SettingsUiState,
     onBack: () -> Unit,
     onOpenRitualReminders: () -> Unit,
+    onOpenAdminDashboard: () -> Unit,
     onPickAvatar: () -> Unit,
     onSaveAvatarPreview: () -> Unit,
     onDiscardAvatarPreview: () -> Unit,
@@ -860,6 +863,43 @@ fun SettingsScreen(
                         inactiveTrackColor = extended.progressTrack,
                     ),
                 )
+            }
+
+            // 5. Admin Dashboard (visible ONLY to verified administrator account)
+            if (uiState.isAdmin) {
+                Spacer(modifier = Modifier.height(ReverieSpacing.xl))
+                SectionHeader(title = "Administration")
+                Spacer(modifier = Modifier.height(ReverieSpacing.sm))
+                AppCard(
+                    onClick = onOpenAdminDashboard,
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = extended.cardBackground,
+                    elevation = 1.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Admin Dashboard",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                            )
+                            Text(
+                                text = "User growth, active counts & activity lookup",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronRight,
+                            contentDescription = "Open Admin Dashboard",
+                            tint = extended.accent,
+                        )
+                    }
+                }
             }
         }
     }

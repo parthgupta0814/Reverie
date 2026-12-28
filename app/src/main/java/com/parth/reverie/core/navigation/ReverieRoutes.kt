@@ -29,6 +29,13 @@ object ReverieRoutes {
     const val AUTH = "auth"
     const val NOTIFICATION_PERMISSION = "notification_permission"
 
+    // Admin analytics routes (server-authorized, bottom bar hidden)
+    const val ADMIN_DASHBOARD = "admin_dashboard"
+    const val ADMIN_USER_DETAIL = "admin_user_detail/{uid}"
+
+    fun adminUserDetailRoute(uid: String): String =
+        "admin_user_detail/${android.net.Uri.encode(uid)}"
+
     // Milestone 2 Rituals sub-routes (bottom bar hidden)
     const val RITUAL_FOCUS = "ritual_focus/{ritualId}/{sessionIndex}"
     const val RITUAL_BUILDER = "ritual_builder?ritualId={ritualId}"

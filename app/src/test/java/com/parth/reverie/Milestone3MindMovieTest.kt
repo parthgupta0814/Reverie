@@ -80,8 +80,8 @@ class Milestone3MindMovieTest {
     }
 
     @Test
-    fun mp4ExportCapabilityIsHonestlyDisabled() {
-        assertFalse(MindMovieExportCapability.IS_AVAILABLE)
-        assertTrue(MindMovieExportCapability.UNAVAILABLE_MESSAGE.contains("MediaCodec"))
+    fun mp4ExportCapabilityIsNowAvailable() {
+        assertTrue(MindMovieExportCapability.IS_AVAILABLE)
+        assertTrue(MindMovieExportCapability.UNAVAILABLE_MESSAGE.contains("Movies/Reverie"))
     }
 }

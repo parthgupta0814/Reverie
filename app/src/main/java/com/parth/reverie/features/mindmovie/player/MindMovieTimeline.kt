@@ -86,14 +86,13 @@ object MindMovieTimelineCalculator {
 }
 
 /**
- * Honest MP4 export capability boundary (no fake export button).
- * Documented limitation: native MediaCodec + MediaMuxer H.264/AAC export with Canvas affirmation
- * overlays, variable slide durations, and ducked audio tracks requires device/encoder matrix testing
- * not available in this headless build environment.
+ * Native MediaCodec + MediaMuxer H.264/AAC MP4 export capability.
+ * Exports synchronized slide images, Ken Burns zoom, crossfade transitions,
+ * affirmation overlays, background music, and ducked voiceovers into Movies/Reverie.
  */
 object MindMovieExportCapability {
-    const val IS_AVAILABLE: Boolean = false
-    const val UNAVAILABLE_TITLE: String = "MP4 Export Unavailable"
+    const val IS_AVAILABLE: Boolean = true
+    const val UNAVAILABLE_TITLE: String = "MP4 Export Ready"
     const val UNAVAILABLE_MESSAGE: String =
-        "Synchronized MP4 rendering (H.264 images, affirmation overlays, ducked voiceovers, and background music via MediaCodec/MediaMuxer) requires hardware encoder verification on real devices and is intentionally disabled in this build rather than simulated. Use fullscreen Mind Movie playback for the full cinematic experience."
+        "Export your Mind Movie as an H.264/AAC MP4 video saved directly to Movies/Reverie."
 }

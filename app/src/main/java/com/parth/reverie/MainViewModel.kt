@@ -2,6 +2,7 @@ package com.parth.reverie
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.parth.reverie.core.firebase.ActivityTracker
 import com.parth.reverie.core.firebase.CloudSyncManager
 import com.parth.reverie.core.firebase.ReverieAuthService
 import com.parth.reverie.domain.models.ThemeMode
@@ -34,6 +35,7 @@ class MainViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
     authService: ReverieAuthService,
     private val cloudSyncManager: CloudSyncManager,
+    private val activityTracker: ActivityTracker,
 ) : ViewModel() {
 
     private val authFlow = authService.observeAuthState()
@@ -47,6 +49,7 @@ class MainViewModel @Inject constructor(
                 .collect { uid ->
                     if (!uid.isNullOrBlank()) {
                         cloudSyncManager.syncAfterAuthentication()
+                        activityTracker.trackAppForegroundAsync()
                     }
                 }
         }
@@ -71,6 +74,10 @@ class MainViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = MainUiState.Loading,
     )
+
+    fun recordForegroundSession() {
+        activityTracker.trackAppForegroundAsync()
+    }
 
     fun markNotificationPermissionPrompted() {
         viewModelScope.launch {

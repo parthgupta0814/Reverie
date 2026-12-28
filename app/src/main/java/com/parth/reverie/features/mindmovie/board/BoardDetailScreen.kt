@@ -1,9 +1,12 @@
 package com.parth.reverie.features.mindmovie.board
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,31 +25,35 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StayCurrentLandscape
+import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -68,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -81,13 +89,14 @@ import com.parth.reverie.core.designsystem.components.AppDialog
 import com.parth.reverie.core.designsystem.components.EmptyState
 import com.parth.reverie.core.designsystem.components.LoadingState
 import com.parth.reverie.core.designsystem.components.PrimaryButton
-import com.parth.reverie.core.designsystem.components.SecondaryButton
 import com.parth.reverie.core.designsystem.components.SectionHeader
 import com.parth.reverie.core.designsystem.theme.ReverieSpacing
 import com.parth.reverie.core.designsystem.theme.ReverieThemeDefaults
 import com.parth.reverie.core.media.LocalVisionImage
+import com.parth.reverie.domain.models.MindMovieOrientation
 import com.parth.reverie.domain.models.MindMovieSlideItem
-import com.parth.reverie.features.mindmovie.player.MindMovieExportCapability
+import com.parth.reverie.features.mindmovie.export.ExportFileNameHelper
+import com.parth.reverie.features.mindmovie.export.MindMovieExportState
 import kotlin.math.roundToInt
 
 @Composable
@@ -149,6 +158,9 @@ fun BoardDetailRoute(
             onRemoveMusic = viewModel::removeBackgroundMusic,
             onToggleMusicPreview = viewModel::toggleMusicPreview,
             onToggleRepeat = viewModel::toggleRepeat,
+            onStartExport = viewModel::startExport,
+            onCancelExport = viewModel::cancelExport,
+            onDismissExportState = viewModel::clearExportState,
         )
     }
 }
@@ -172,14 +184,19 @@ fun BoardDetailScreen(
     onRemoveMusic: () -> Unit,
     onToggleMusicPreview: () -> Unit,
     onToggleRepeat: (Boolean) -> Unit,
+    onStartExport: (MindMovieOrientation) -> Unit,
+    onCancelExport: () -> Unit,
+    onDismissExportState: () -> Unit,
 ) {
     val detail = uiState.detail
     val extended = ReverieThemeDefaults.colors
+    val context = LocalContext.current
 
     var menuExpanded by remember { mutableStateOf(false) }
     var showRenameDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteConfirm by rememberSaveable { mutableStateOf(false) }
-    var showExportInfo by rememberSaveable { mutableStateOf(false) }
+    var showExportOptions by rememberSaveable { mutableStateOf(false) }
+    var selectedExportOrientation by rememberSaveable { mutableStateOf(MindMovieOrientation.LANDSCAPE.storageValue) }
     var titleDraft by rememberSaveable { mutableStateOf("") }
     var descDraft by rememberSaveable { mutableStateOf("") }
 
@@ -191,6 +208,8 @@ fun BoardDetailScreen(
     }
 
     val board = detail.board
+    val exportState = uiState.exportState
+    val isExporting = exportState is MindMovieExportState.Exporting
 
     if (showRenameDialog) {
         AlertDialog(
@@ -241,14 +260,222 @@ fun BoardDetailScreen(
         )
     }
 
-    if (showExportInfo) {
-        AppDialog(
-            title = MindMovieExportCapability.UNAVAILABLE_TITLE,
-            message = MindMovieExportCapability.UNAVAILABLE_MESSAGE,
-            confirmText = "Understood",
-            onConfirm = { showExportInfo = false },
-            onDismiss = { showExportInfo = false },
+    if (showExportOptions && !isExporting) {
+        val currentOrientation = MindMovieOrientation.fromStorage(selectedExportOrientation)
+        AlertDialog(
+            onDismissRequest = { showExportOptions = false },
+            containerColor = extended.secondaryBackground,
+            shape = MaterialTheme.shapes.large,
+            title = {
+                Text("Export MP4 Video", style = MaterialTheme.typography.headlineSmall)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Choose the video format for \"${board.title}\". Saved to Movies/Reverie with synchronized audio.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    listOf(MindMovieOrientation.LANDSCAPE, MindMovieOrientation.PORTRAIT).forEach { orientation ->
+                        val selected = orientation == currentOrientation
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (selected) extended.cardBackground else extended.secondaryBackground,
+                                )
+                                .clickable { selectedExportOrientation = orientation.storageValue }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = { selectedExportOrientation = orientation.storageValue },
+                                colors = RadioButtonDefaults.colors(selectedColor = extended.accent),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = if (orientation == MindMovieOrientation.LANDSCAPE) {
+                                    Icons.Outlined.StayCurrentLandscape
+                                } else {
+                                    Icons.Outlined.StayCurrentPortrait
+                                },
+                                contentDescription = null,
+                                tint = extended.accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${orientation.label} (${orientation.aspectLabel})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                )
+                                Text(
+                                    text = "Up to 1080p · H.264/AAC MP4",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showExportOptions = false
+                        onStartExport(currentOrientation)
+                    },
+                ) {
+                    Text("Export MP4", color = MaterialTheme.colorScheme.onBackground)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExportOptions = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
         )
+    }
+
+    when (exportState) {
+        is MindMovieExportState.Exporting -> {
+            AlertDialog(
+                onDismissRequest = { /* Keep open while exporting; user can tap Cancel Export */ },
+                containerColor = extended.secondaryBackground,
+                shape = MaterialTheme.shapes.large,
+                title = {
+                    Text("Exporting Mind Movie", style = MaterialTheme.typography.headlineSmall)
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = exportState.phaseLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "${exportState.progressPercent}%",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = extended.accent,
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { (exportState.progressPercent / 100f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = extended.accent,
+                            trackColor = extended.progressTrack,
+                        )
+                        if (exportState.resolutionLabel.isNotBlank()) {
+                            Text(
+                                text = exportState.resolutionLabel,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = onCancelExport) {
+                        Text("Cancel Export", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+            )
+        }
+        is MindMovieExportState.Success -> {
+            AlertDialog(
+                onDismissRequest = onDismissExportState,
+                containerColor = extended.secondaryBackground,
+                shape = MaterialTheme.shapes.large,
+                title = {
+                    Text("MP4 Export Complete", style = MaterialTheme.typography.headlineSmall)
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Saved to ${exportState.savedLocation}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = extended.accent,
+                        )
+                        Text(
+                            text = exportState.displayName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onBackground,
+                        )
+                        Text(
+                            text = "${exportState.resolutionLabel} · ${ExportFileNameHelper.formatBytes(exportState.fileSizeBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    previewExportedVideo(context, exportState.outputUri)
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Outlined.PlayArrow, null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Preview")
+                            }
+                            TextButton(
+                                onClick = {
+                                    shareExportedVideo(context, exportState.outputUri, board.title)
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Outlined.Share, null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Share")
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = onDismissExportState) {
+                        Text("Done", color = MaterialTheme.colorScheme.onBackground)
+                    }
+                },
+            )
+        }
+        is MindMovieExportState.Error -> {
+            AppDialog(
+                title = "Export Failed",
+                message = exportState.message,
+                confirmText = "OK",
+                onConfirm = onDismissExportState,
+                onDismiss = onDismissExportState,
+            )
+        }
+        MindMovieExportState.Cancelled -> {
+            AppDialog(
+                title = "Export Cancelled",
+                message = "No incomplete video file was kept on your device.",
+                confirmText = "OK",
+                onConfirm = onDismissExportState,
+                onDismiss = onDismissExportState,
+            )
+        }
+        MindMovieExportState.Idle -> Unit
     }
 
     val density = LocalDensity.current
@@ -320,11 +547,12 @@ fun BoardDetailScreen(
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text("MP4 export status") },
-                            leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                            text = { Text("Export MP4") },
+                            leadingIcon = { Icon(Icons.Outlined.FileDownload, null) },
+                            enabled = detail.slides.isNotEmpty() && !isExporting,
                             onClick = {
                                 menuExpanded = false
-                                showExportInfo = true
+                                showExportOptions = true
                             },
                         )
                         DropdownMenuItem(
@@ -364,6 +592,14 @@ fun BoardDetailScreen(
                     modifier = Modifier.weight(1f),
                 )
             }
+
+            Spacer(modifier = Modifier.height(8.dp))
+            com.parth.reverie.core.designsystem.components.SecondaryButton(
+                text = if (isExporting) "Exporting MP4..." else "Export MP4",
+                enabled = detail.slides.isNotEmpty() && !isExporting,
+                onClick = { showExportOptions = true },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             uiState.statusMessage?.let { msg ->
                 Spacer(modifier = Modifier.height(8.dp))
@@ -628,5 +864,27 @@ private fun SlideListRow(
                 )
             }
         }
+    }
+}
+
+private fun previewExportedVideo(context: android.content.Context, uri: Uri) {
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "video/mp4")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "Preview Mind Movie"))
+    }
+}
+
+private fun shareExportedVideo(context: android.content.Context, uri: Uri, boardTitle: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "video/mp4"
+        putExtra(Intent.EXTRA_STREAM, uri)
+        putExtra(Intent.EXTRA_SUBJECT, "Reverie — $boardTitle")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "Share Mind Movie MP4"))
     }
 }

@@ -3,6 +3,7 @@ package com.parth.reverie.features.auth
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.parth.reverie.core.firebase.ActivityTracker
 import com.parth.reverie.core.firebase.CloudSyncManager
 import com.parth.reverie.core.firebase.GoogleCredentialHelper
 import com.parth.reverie.core.firebase.GoogleSignInCancelledException
@@ -37,6 +38,7 @@ data class AuthUiState(
 class AuthViewModel @Inject constructor(
     private val authService: ReverieAuthService,
     private val cloudSyncManager: CloudSyncManager,
+    private val activityTracker: ActivityTracker,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AuthUiState())
@@ -67,6 +69,7 @@ class AuthViewModel @Inject constructor(
                         onSuccess = {
                             // Restore existing user profile & data immediately (or initialize new user doc)
                             cloudSyncManager.syncAfterAuthentication()
+                            activityTracker.trackLoginAsync()
                             _uiState.update { it.copy(isGoogleLoading = false) }
                         },
                         onFailure = { err ->
@@ -116,6 +119,7 @@ class AuthViewModel @Inject constructor(
             )
             result.onSuccess {
                 cloudSyncManager.syncAfterAuthentication()
+                activityTracker.trackLoginAsync()
                 _uiState.update { it.copy(isLoading = false) }
             }.onFailure { err ->
                 _uiState.update {
@@ -131,6 +135,7 @@ class AuthViewModel @Inject constructor(
             val result = authService.signInWithEmail(state.email, state.password)
             result.onSuccess {
                 cloudSyncManager.syncAfterAuthentication()
+                activityTracker.trackLoginAsync()
                 _uiState.update { it.copy(isLoading = false) }
             }.onFailure { err ->
                 _uiState.update {
