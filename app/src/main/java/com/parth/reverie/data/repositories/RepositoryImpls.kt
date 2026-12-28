@@ -10,13 +10,17 @@ import com.parth.reverie.core.database.entity.FutureCapsuleEntity
 import com.parth.reverie.core.database.entity.JournalEntryEntity
 import com.parth.reverie.core.database.entity.UserProfileEntity
 import com.parth.reverie.core.datastore.PreferencesDataSource
+import com.parth.reverie.data.remote.NoOpSyncBoundary
+import com.parth.reverie.data.remote.SyncBoundary
 import com.parth.reverie.domain.models.CapsuleReply
 import com.parth.reverie.domain.models.CapsuleStatus
 import com.parth.reverie.domain.models.DailyProgress
 import com.parth.reverie.domain.models.FutureCapsule
+import com.parth.reverie.domain.models.GoalSelectionCodec
 import com.parth.reverie.domain.models.JournalEntry
 import com.parth.reverie.domain.models.JournalSortOrder
 import com.parth.reverie.domain.models.JournalTagCodec
+import com.parth.reverie.domain.models.SyncQueueRecord
 import com.parth.reverie.domain.models.ThemeMode
 import com.parth.reverie.domain.models.UserPreferences
 import com.parth.reverie.domain.models.UserProfile
@@ -30,23 +34,37 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 // Entity <-> Domain mappers
-fun UserProfileEntity.toDomain(): UserProfile = UserProfile(
-    id = id,
-    displayName = displayName,
-    primaryIntention = primaryIntention,
-    customIntention = customIntention,
-    createdAtEpochMs = createdAtEpochMs,
-    updatedAtEpochMs = updatedAtEpochMs,
-)
+fun UserProfileEntity.toDomain(): UserProfile {
+    val goals = GoalSelectionCodec.decode(selectedGoalsCsv, primaryIntention)
+    return UserProfile(
+        id = id,
+        displayName = displayName,
+        primaryIntention = goals.firstOrNull().orEmpty(),
+        selectedGoalIds = goals,
+        customIntention = customIntention,
+        avatarUrl = avatarUrl,
+        avatarLocalPath = avatarLocalPath,
+        email = email,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+}
 
-fun UserProfile.toEntity(): UserProfileEntity = UserProfileEntity(
-    id = id,
-    displayName = displayName,
-    primaryIntention = primaryIntention,
-    customIntention = customIntention,
-    createdAtEpochMs = createdAtEpochMs,
-    updatedAtEpochMs = updatedAtEpochMs,
-)
+fun UserProfile.toEntity(): UserProfileEntity {
+    val goals = effectiveGoalIds
+    return UserProfileEntity(
+        id = id,
+        displayName = displayName,
+        primaryIntention = goals.firstOrNull().orEmpty(),
+        selectedGoalsCsv = GoalSelectionCodec.encode(goals),
+        customIntention = customIntention,
+        avatarUrl = avatarUrl,
+        avatarLocalPath = avatarLocalPath,
+        email = email,
+        createdAtEpochMs = createdAtEpochMs,
+        updatedAtEpochMs = updatedAtEpochMs,
+    )
+}
 
 fun DailyProgressEntity.toDomain(): DailyProgress = DailyProgress(
     dateIso = dateIso,
@@ -151,7 +169,10 @@ fun CapsuleReplyEntity.toDomain(): CapsuleReply = CapsuleReply(
 @Singleton
 class UserProfileRepositoryImpl @Inject constructor(
     private val userProfileDao: UserProfileDao,
+    private val syncBoundary: SyncBoundary,
 ) : UserProfileRepository {
+    constructor(userProfileDao: UserProfileDao) : this(userProfileDao, NoOpSyncBoundary())
+
     override fun observeProfile(): Flow<UserProfile?> =
         userProfileDao.observeProfile().map { it?.toDomain() }
 
@@ -160,49 +181,86 @@ class UserProfileRepositoryImpl @Inject constructor(
 
     override suspend fun saveProfile(profile: UserProfile) {
         userProfileDao.upsertProfile(profile.toEntity())
+        syncBoundary.notifyDataChanged()
     }
 }
 
 @Singleton
 class PreferencesRepositoryImpl @Inject constructor(
     private val preferencesDataSource: PreferencesDataSource,
+    private val syncBoundary: SyncBoundary,
 ) : PreferencesRepository {
+    constructor(preferencesDataSource: PreferencesDataSource) : this(preferencesDataSource, NoOpSyncBoundary())
+
     override val preferences: Flow<UserPreferences> = preferencesDataSource.userPreferences
 
     override suspend fun saveOnboardingResult(
         userName: String,
         primaryIntentionId: String,
         customIntention: String,
+        selectedGoalIds: List<String>,
+        avatarUrl: String?,
+        avatarLocalPath: String?,
+        uid: String,
     ) {
         preferencesDataSource.saveOnboardingResult(
             userName = userName,
             primaryIntentionId = primaryIntentionId,
             customIntention = customIntention,
+            selectedGoalIds = selectedGoalIds,
+            avatarUrl = avatarUrl,
+            avatarLocalPath = avatarLocalPath,
+            uid = uid,
         )
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun updateUserProfileSummary(
         userName: String,
         primaryIntentionId: String,
         customIntention: String,
+        selectedGoalIds: List<String>,
+        avatarUrl: String?,
+        avatarLocalPath: String?,
     ) {
         preferencesDataSource.updateUserProfileSummary(
             userName = userName,
             primaryIntentionId = primaryIntentionId,
             customIntention = customIntention,
+            selectedGoalIds = selectedGoalIds,
+            avatarUrl = avatarUrl,
+            avatarLocalPath = avatarLocalPath,
         )
+        syncBoundary.notifyDataChanged()
+    }
+
+    override suspend fun updateAvatar(avatarUrl: String, avatarLocalPath: String) {
+        preferencesDataSource.updateAvatar(avatarUrl, avatarLocalPath)
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun setThemeMode(themeMode: ThemeMode) {
         preferencesDataSource.setThemeMode(themeMode)
+        syncBoundary.notifyDataChanged()
+    }
+
+    override suspend fun setNotificationsEnabled(enabled: Boolean) {
+        preferencesDataSource.setNotificationsEnabled(enabled)
+        syncBoundary.notifyDataChanged()
+    }
+
+    override suspend fun setNotificationPermissionPrompted(prompted: Boolean) {
+        preferencesDataSource.setNotificationPermissionPrompted(prompted)
     }
 
     override suspend fun setDailyReminders(enabled: Boolean, hour: Int, minute: Int) {
         preferencesDataSource.setDailyReminders(enabled, hour, minute)
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun setAudioPreferences(ambientEnabled: Boolean, volume: Float) {
         preferencesDataSource.setAudioPreferences(ambientEnabled, volume)
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun setBreathingAudioPreferences(
@@ -217,6 +275,7 @@ class PreferencesRepositoryImpl @Inject constructor(
             musicVolume = musicVolume,
             voiceVolume = voiceVolume,
         )
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun setCloudSyncMetadata(lastSyncedAtEpochMs: Long, lastSyncError: String) {
@@ -227,6 +286,18 @@ class PreferencesRepositoryImpl @Inject constructor(
         preferencesDataSource.setCloudAutoSyncEnabled(enabled)
     }
 
+    override suspend fun setLastAuthenticatedUid(uid: String) {
+        preferencesDataSource.setLastAuthenticatedUid(uid)
+    }
+
+    override suspend fun setOnboardingCompleted(completed: Boolean, uid: String) {
+        preferencesDataSource.setOnboardingCompleted(completed, uid)
+    }
+
+    override suspend fun clearUserSessionData() {
+        preferencesDataSource.clearUserSessionData()
+    }
+
     override suspend fun resetOnboardingForDebug() {
         preferencesDataSource.setOnboardingCompleted(false)
     }
@@ -235,7 +306,10 @@ class PreferencesRepositoryImpl @Inject constructor(
 @Singleton
 class JournalRepositoryImpl @Inject constructor(
     private val journalEntryDao: JournalEntryDao,
+    private val syncBoundary: SyncBoundary,
 ) : JournalRepository {
+    constructor(journalEntryDao: JournalEntryDao) : this(journalEntryDao, NoOpSyncBoundary())
+
     override fun observeEntries(): Flow<List<JournalEntry>> =
         journalEntryDao.observeAll().map { list -> list.map { it.toDomain() } }
 
@@ -271,11 +345,15 @@ class JournalRepositoryImpl @Inject constructor(
     override suspend fun findDraftForCategoryAndDate(category: String, dateIso: String): JournalEntry? =
         journalEntryDao.findDraftForCategoryAndDate(category, dateIso)?.toDomain()
 
-    override suspend fun upsertEntry(entry: JournalEntry): Long =
-        journalEntryDao.upsert(entry.toEntity())
+    override suspend fun upsertEntry(entry: JournalEntry): Long {
+        val id = journalEntryDao.upsert(entry.toEntity())
+        syncBoundary.notifyDataChanged()
+        return id
+    }
 
     override suspend fun deleteEntryById(id: Long) {
         journalEntryDao.deleteById(id)
+        syncBoundary.enqueueDeletion(SyncQueueRecord.TYPE_JOURNAL, id.toString())
     }
 }
 
@@ -283,7 +361,13 @@ class JournalRepositoryImpl @Inject constructor(
 class TimeCapsuleRepositoryImpl @Inject constructor(
     private val futureCapsuleDao: FutureCapsuleDao,
     private val capsuleReplyDao: CapsuleReplyDao,
+    private val syncBoundary: SyncBoundary,
 ) : TimeCapsuleRepository {
+    constructor(
+        futureCapsuleDao: FutureCapsuleDao,
+        capsuleReplyDao: CapsuleReplyDao,
+    ) : this(futureCapsuleDao, capsuleReplyDao, NoOpSyncBoundary())
+
     override fun observeCapsules(): Flow<List<FutureCapsule>> =
         futureCapsuleDao.observeAll().map { list -> list.map { it.toDomain() } }
 
@@ -300,16 +384,17 @@ class TimeCapsuleRepositoryImpl @Inject constructor(
         futureCapsuleDao.getAllSnapshot().map { it.toDomain() }
 
     override suspend fun upsertDraft(capsule: FutureCapsule): Long {
-        // Strictly refuse modifying any capsule that has already been sealed or opened
         if (capsule.id > 0L) {
             val existing = futureCapsuleDao.getById(capsule.id)
             if (existing != null && CapsuleStatus.fromStorage(existing.status) != CapsuleStatus.DRAFT) {
                 return existing.id
             }
         }
-        return futureCapsuleDao.upsert(
+        val id = futureCapsuleDao.upsert(
             capsule.copy(status = CapsuleStatus.DRAFT.storageValue).toEntity(),
         )
+        syncBoundary.notifyDataChanged()
+        return id
     }
 
     override suspend fun sealCapsule(capsule: FutureCapsule, sealedAtEpochMs: Long): Boolean {
@@ -327,6 +412,7 @@ class TimeCapsuleRepositoryImpl @Inject constructor(
                 openedAtEpochMs = null,
             ).toEntity(),
         )
+        syncBoundary.notifyDataChanged()
         return true
     }
 
@@ -337,7 +423,6 @@ class TimeCapsuleRepositoryImpl @Inject constructor(
         val existing = futureCapsuleDao.getById(capsuleId) ?: return false
         val storedStatus = CapsuleStatus.fromStorage(existing.status)
         if (storedStatus == CapsuleStatus.OPENED) return true
-        // Allow SEALED -> READY_TO_OPEN -> OPENED only when opening timestamp has arrived
         val eligible = storedStatus == CapsuleStatus.READY_TO_OPEN ||
             (storedStatus == CapsuleStatus.SEALED && nowEpochMs >= existing.unlockAtEpochMs)
         if (!eligible) return false
@@ -348,20 +433,22 @@ class TimeCapsuleRepositoryImpl @Inject constructor(
             openedAtEpochMs = nowEpochMs,
             updatedAtEpochMs = nowEpochMs,
         )
+        syncBoundary.notifyDataChanged()
         return true
     }
 
     override suspend fun addReply(capsuleId: Long, body: String, createdAtEpochMs: Long): Long {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return -1L
-        // Replies are stored separately in capsule_replies — the original sealed letter is never modified
-        return capsuleReplyDao.insert(
+        val id = capsuleReplyDao.insert(
             CapsuleReplyEntity(
                 capsuleId = capsuleId,
                 body = trimmed,
                 createdAtEpochMs = createdAtEpochMs,
             ),
         )
+        syncBoundary.notifyDataChanged()
+        return id
     }
 
     override suspend fun markNotificationScheduled(capsuleId: Long, scheduled: Boolean) {
@@ -379,6 +466,7 @@ class TimeCapsuleRepositoryImpl @Inject constructor(
         if (!voicePath.isNullOrBlank() && futureCapsuleDao.countUsingVoicePath(voicePath) == 0) {
             runCatching { java.io.File(voicePath).delete() }
         }
+        syncBoundary.enqueueDeletion(SyncQueueRecord.TYPE_TIME_CAPSULE, capsuleId.toString())
     }
 
     override suspend fun isVoiceFileReferenced(filePath: String): Boolean =

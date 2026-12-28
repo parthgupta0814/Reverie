@@ -116,7 +116,22 @@ class RitualRepositoryImpl @Inject constructor(
     private val entryDao: RitualEntryDao,
     private val dailyProgressDao: DailyProgressDao,
     private val timeProvider: TimeProvider,
+    private val syncBoundary: com.parth.reverie.data.remote.SyncBoundary,
 ) : RitualRepository {
+    constructor(
+        ritualDao: RitualDao,
+        sessionDao: RitualSessionDao,
+        entryDao: RitualEntryDao,
+        dailyProgressDao: DailyProgressDao,
+        timeProvider: TimeProvider,
+    ) : this(
+        ritualDao,
+        sessionDao,
+        entryDao,
+        dailyProgressDao,
+        timeProvider,
+        com.parth.reverie.data.remote.NoOpSyncBoundary(),
+    )
 
     override fun observeRituals(): Flow<List<Ritual>> =
         ritualDao.observeEnabled().map { list -> list.map { it.toDomain() } }
@@ -142,15 +157,19 @@ class RitualRepositoryImpl @Inject constructor(
             createdAtEpochMs = if (ritual.createdAtEpochMs == 0L) now else ritual.createdAtEpochMs,
             updatedAtEpochMs = now,
         ).toEntity()
-        return ritualDao.upsert(entity)
+        val id = ritualDao.upsert(entity)
+        syncBoundary.notifyDataChanged()
+        return id
     }
 
     override suspend fun setRitualEnabled(id: Long, enabled: Boolean) {
         ritualDao.setEnabled(id, enabled, timeProvider.nowEpochMs())
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun updateRitualAffirmation(id: Long, affirmation: String) {
         ritualDao.updateAffirmation(id, affirmation.trim(), timeProvider.nowEpochMs())
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun updateRitualReminders(
@@ -166,10 +185,12 @@ class RitualRepositoryImpl @Inject constructor(
             daysMask = scheduleDaysMask,
             updatedAt = timeProvider.nowEpochMs(),
         )
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun deleteRitual(id: Long) {
         ritualDao.deleteById(id)
+        syncBoundary.enqueueDeletion(com.parth.reverie.domain.models.SyncQueueRecord.TYPE_RITUAL, id.toString())
     }
 
     override fun observeSessionsForDate(dateIso: String): Flow<List<RitualSession>> =
@@ -260,6 +281,7 @@ class RitualRepositoryImpl @Inject constructor(
                 updatedAtEpochMs = timeProvider.nowEpochMs(),
             ),
         )
+        syncBoundary.notifyDataChanged()
     }
 }
 
@@ -267,7 +289,12 @@ class RitualRepositoryImpl @Inject constructor(
 class AffirmationRepositoryImpl @Inject constructor(
     private val affirmationDao: AffirmationDao,
     private val timeProvider: TimeProvider,
+    private val syncBoundary: com.parth.reverie.data.remote.SyncBoundary,
 ) : AffirmationRepository {
+    constructor(
+        affirmationDao: AffirmationDao,
+        timeProvider: TimeProvider,
+    ) : this(affirmationDao, timeProvider, com.parth.reverie.data.remote.NoOpSyncBoundary())
 
     override fun observeAll(): Flow<List<Affirmation>> =
         affirmationDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -290,10 +317,11 @@ class AffirmationRepositoryImpl @Inject constructor(
 
     override suspend fun setFavorite(id: Long, isFavorite: Boolean) {
         affirmationDao.setFavorite(id, isFavorite)
+        syncBoundary.notifyDataChanged()
     }
 
-    override suspend fun addCustom(text: String, category: String): Long =
-        affirmationDao.upsert(
+    override suspend fun addCustom(text: String, category: String): Long {
+        val id = affirmationDao.upsert(
             AffirmationEntity(
                 text = text.trim(),
                 category = category.trim().ifBlank { "Personal" },
@@ -302,12 +330,17 @@ class AffirmationRepositoryImpl @Inject constructor(
                 createdAtEpochMs = timeProvider.nowEpochMs(),
             ),
         )
+        syncBoundary.notifyDataChanged()
+        return id
+    }
 
     override suspend fun updateCustom(id: Long, text: String, category: String) {
         affirmationDao.updateCustom(id, text.trim(), category.trim().ifBlank { "Personal" })
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun deleteCustom(id: Long) {
         affirmationDao.deleteCustomById(id)
+        syncBoundary.enqueueDeletion(com.parth.reverie.domain.models.SyncQueueRecord.TYPE_AFFIRMATION, id.toString())
     }
 }

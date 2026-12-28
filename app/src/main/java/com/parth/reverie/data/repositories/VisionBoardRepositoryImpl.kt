@@ -87,7 +87,22 @@ class VisionBoardRepositoryImpl @Inject constructor(
     private val audioRecordingDao: AudioRecordingDao,
     private val storageManager: LocalStorageManager,
     private val timeProvider: TimeProvider,
+    private val syncBoundary: com.parth.reverie.data.remote.SyncBoundary,
 ) : VisionBoardRepository {
+    constructor(
+        boardDao: VisionBoardDao,
+        slideDao: VisionSlideDao,
+        audioRecordingDao: AudioRecordingDao,
+        storageManager: LocalStorageManager,
+        timeProvider: TimeProvider,
+    ) : this(
+        boardDao,
+        slideDao,
+        audioRecordingDao,
+        storageManager,
+        timeProvider,
+        com.parth.reverie.data.remote.NoOpSyncBoundary(),
+    )
 
     override fun observeBoards(): Flow<List<VisionBoard>> =
         boardDao.observeAllWithCounts().map { list -> list.map { it.toDomain() } }
@@ -132,7 +147,7 @@ class VisionBoardRepositoryImpl @Inject constructor(
 
     override suspend fun createBoard(title: String, description: String): Long {
         val now = timeProvider.nowEpochMs()
-        return boardDao.upsert(
+        val id = boardDao.upsert(
             VisionBoardEntity(
                 title = title.trim(),
                 description = description.trim(),
@@ -140,6 +155,8 @@ class VisionBoardRepositoryImpl @Inject constructor(
                 updatedAtEpochMs = now,
             ),
         )
+        syncBoundary.notifyDataChanged()
+        return id
     }
 
     override suspend fun updateBoard(board: VisionBoard) {
@@ -155,6 +172,7 @@ class VisionBoardRepositoryImpl @Inject constructor(
                 updatedAtEpochMs = now,
             ),
         )
+        syncBoundary.notifyDataChanged()
     }
 
     override suspend fun duplicateBoard(boardId: Long): Long? {
@@ -182,6 +200,7 @@ class VisionBoardRepositoryImpl @Inject constructor(
                 ),
             )
         }
+        syncBoundary.notifyDataChanged()
         return newBoardId
     }
 
@@ -201,6 +220,7 @@ class VisionBoardRepositoryImpl @Inject constructor(
             deleteMusicIfUnreferenced(musicPath)
         }
         recordingIds.forEach { deleteRecordingIfUnreferenced(it) }
+        syncBoundary.enqueueDeletion(com.parth.reverie.domain.models.SyncQueueRecord.TYPE_VISION_BOARD, boardId.toString())
     }
 
     override suspend fun updateBoardMusic(

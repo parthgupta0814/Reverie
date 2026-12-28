@@ -33,6 +33,7 @@ import com.parth.reverie.features.mindmovie.MindMovieRoute
 import com.parth.reverie.features.mindmovie.board.BoardDetailRoute
 import com.parth.reverie.features.mindmovie.editor.SlideEditorRoute
 import com.parth.reverie.features.mindmovie.player.MindMoviePlayerRoute
+import com.parth.reverie.features.onboarding.NotificationPermissionRoute
 import com.parth.reverie.features.onboarding.OnboardingRoute
 import com.parth.reverie.features.rituals.RitualsRoute
 import com.parth.reverie.features.rituals.affirmations.AffirmationsRoute
@@ -49,18 +50,35 @@ import com.parth.reverie.features.timecapsule.editor.CapsuleEditorRoute
 
 @Composable
 fun ReverieApp(
+    isAuthenticated: Boolean,
     onboardingCompleted: Boolean,
+    notificationPermissionPrompted: Boolean = true,
+    onNotificationPermissionResult: (Boolean) -> Unit = {},
     navController: NavHostController = rememberNavController(),
 ) {
+    // Hard authentication gate: unauthenticated users can NEVER access or back-navigate into app screens
+    if (!isAuthenticated) {
+        AuthRoute()
+        return
+    }
+
+    if (!onboardingCompleted) {
+        OnboardingRoute(onFinished = {})
+        return
+    }
+
+    val needsNotificationPrompt = !notificationPermissionPrompted &&
+        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
+    if (needsNotificationPrompt) {
+        NotificationPermissionRoute(
+            onFinished = onNotificationPermissionResult,
+        )
+        return
+    }
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val showBottomBar = ReverieRoutes.shouldShowBottomBar(currentRoute)
-
-    val startGraph = if (onboardingCompleted) {
-        ReverieRoutes.MAIN_GRAPH
-    } else {
-        ReverieRoutes.ONBOARDING_GRAPH
-    }
 
     Scaffold(
         bottomBar = {
@@ -98,7 +116,7 @@ fun ReverieApp(
         ) {
             NavHost(
                 navController = navController,
-                startDestination = startGraph,
+                startDestination = ReverieRoutes.MAIN_GRAPH,
             ) {
                 navigation(
                     startDestination = ReverieRoutes.ONBOARDING,
@@ -137,7 +155,6 @@ fun ReverieApp(
                             onOpenAffirmations = { navController.navigate(ReverieRoutes.AFFIRMATIONS) },
                             onOpenBreathingTimer = { navController.navigate(ReverieRoutes.BREATHING_TIMER) },
                             onOpenAudioPlayer = { navController.navigate(ReverieRoutes.AUDIO_PLAYER) },
-                            onOpenReminders = { navController.navigate(ReverieRoutes.RITUAL_REMINDERS) },
                         )
                     }
                     composable(ReverieRoutes.MIND_MOVIE) {
@@ -188,13 +205,7 @@ fun ReverieApp(
                     composable(ReverieRoutes.SETTINGS) {
                         SettingsRoute(
                             onBack = { navController.popBackStack() },
-                            onOpenAuth = { navController.navigate(ReverieRoutes.AUTH) },
-                        )
-                    }
-                    composable(ReverieRoutes.AUTH) {
-                        AuthRoute(
-                            onBack = { navController.popBackStack() },
-                            onAuthenticated = { navController.popBackStack() },
+                            onOpenRitualReminders = { navController.navigate(ReverieRoutes.RITUAL_REMINDERS) },
                         )
                     }
 

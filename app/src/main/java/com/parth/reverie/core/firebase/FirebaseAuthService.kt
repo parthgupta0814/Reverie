@@ -1,7 +1,6 @@
 package com.parth.reverie.core.firebase
 
 import com.google.firebase.FirebaseNetworkException
-import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
@@ -9,8 +8,8 @@ import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
-import com.parth.reverie.domain.models.AccountMigrationPlanner
 import com.parth.reverie.domain.models.AuthAccountState
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -21,29 +20,28 @@ import javax.inject.Singleton
 
 data class AuthOperationResult(
     val account: AuthAccountState,
-    val preservedGuestUid: Boolean = false,
+    val isNewUser: Boolean = false,
 )
 
 interface ReverieAuthService {
     val currentState: AuthAccountState
     fun observeAuthState(): Flow<AuthAccountState>
-    suspend fun ensureGuestAnonymousSession(): Result<AuthAccountState>
-    suspend fun registerOrLinkWithEmail(
+    suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthOperationResult>
+    suspend fun registerWithEmail(
         email: String,
         password: String,
         displayName: String,
     ): Result<AuthOperationResult>
-    suspend fun signInWithEmail(email: String, password: String): Result<AuthAccountState>
+    suspend fun signInWithEmail(email: String, password: String): Result<AuthOperationResult>
     suspend fun sendPasswordReset(email: String): Result<Unit>
+    suspend fun updateDisplayName(displayName: String): Result<Unit>
     suspend fun signOut()
     suspend fun deleteCurrentAccount(): Result<Unit>
 }
 
 /**
- * Production Firebase Authentication service supporting:
- * - Guest-first Firebase Anonymous Authentication
- * - Safe UID-preserving guest-to-account migration via credential linking
- * - Email/password registration, sign-in, password reset, logout, and account deletion
+ * Production Firebase Authentication service requiring real sign-in (Google or Email/Password).
+ * Guest Mode has been removed completely; any stale anonymous session is treated as signed out.
  */
 @Singleton
 class FirebaseAuthServiceImpl @Inject constructor(
@@ -51,30 +49,48 @@ class FirebaseAuthServiceImpl @Inject constructor(
 ) : ReverieAuthService {
 
     override val currentState: AuthAccountState
-        get() = firebaseAuth.currentUser.toAuthAccountState()
+        get() = firebaseAuth.currentUser.toSignedInAccountState()
 
     override fun observeAuthState(): Flow<AuthAccountState> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            trySend(auth.currentUser.toAuthAccountState())
+            val user = auth.currentUser
+            if (user != null && user.isAnonymous) {
+                // Cleanly end any legacy anonymous guest session
+                auth.signOut()
+                trySend(AuthAccountState())
+            } else {
+                trySend(user.toSignedInAccountState())
+            }
         }
-        trySend(firebaseAuth.currentUser.toAuthAccountState())
+        val initial = firebaseAuth.currentUser
+        if (initial != null && initial.isAnonymous) {
+            firebaseAuth.signOut()
+            trySend(AuthAccountState())
+        } else {
+            trySend(initial.toSignedInAccountState())
+        }
         firebaseAuth.addAuthStateListener(listener)
         awaitClose { firebaseAuth.removeAuthStateListener(listener) }
     }
 
-    override suspend fun ensureGuestAnonymousSession(): Result<AuthAccountState> {
-        firebaseAuth.currentUser?.let { existing ->
-            return Result.success(existing.toAuthAccountState())
+    override suspend fun signInWithGoogleIdToken(idToken: String): Result<AuthOperationResult> {
+        if (idToken.isBlank()) {
+            return Result.failure(IllegalArgumentException("Google sign-in credential was empty."))
         }
         return runCatching {
-            val result = firebaseAuth.signInAnonymously().await()
-            result.user.toAuthAccountState()
+            val credential = GoogleAuthProvider.getCredential(idToken, null)
+            val result = firebaseAuth.signInWithCredential(credential).await()
+            val user = result.user ?: error("Google sign-in returned no account.")
+            AuthOperationResult(
+                account = user.toSignedInAccountState(),
+                isNewUser = result.additionalUserInfo?.isNewUser == true,
+            )
         }.recoverCatching { throwable ->
             throw IllegalStateException(mapFriendlyAuthError(throwable), throwable)
         }
     }
 
-    override suspend fun registerOrLinkWithEmail(
+    override suspend fun registerWithEmail(
         email: String,
         password: String,
         displayName: String,
@@ -88,48 +104,39 @@ class FirebaseAuthServiceImpl @Inject constructor(
             return Result.failure(IllegalArgumentException("Password must be at least 6 characters."))
         }
 
-        val currentUser = firebaseAuth.currentUser
-        val decision = AccountMigrationPlanner.planUpgradeFrom(currentUser.toAuthAccountState())
-
         return runCatching {
-            val user: FirebaseUser
-            val preservedUid: Boolean
-            if (decision.shouldLinkAnonymousAccount && currentUser != null) {
-                // Guest-to-account migration: preserve exact Firebase UID!
-                val credential = EmailAuthProvider.getCredential(cleanEmail, password)
-                val linked = currentUser.linkWithCredential(credential).await()
-                user = linked.user ?: error("Linked account missing user profile.")
-                preservedUid = true
-            } else {
-                val created = firebaseAuth.createUserWithEmailAndPassword(cleanEmail, password).await()
-                user = created.user ?: error("Created account missing user profile.")
-                preservedUid = false
-            }
-
+            val created = firebaseAuth.createUserWithEmailAndPassword(cleanEmail, password).await()
+            val user = created.user ?: error("Account creation failed.")
             if (cleanName.isNotEmpty()) {
                 val profileUpdate = UserProfileChangeRequest.Builder()
                     .setDisplayName(cleanName)
                     .build()
                 runCatching { user.updateProfile(profileUpdate).await() }
             }
-
             AuthOperationResult(
-                account = user.toAuthAccountState(),
-                preservedGuestUid = preservedUid,
+                account = user.toSignedInAccountState(),
+                isNewUser = true,
             )
         }.recoverCatching { throwable ->
             throw IllegalStateException(mapFriendlyAuthError(throwable), throwable)
         }
     }
 
-    override suspend fun signInWithEmail(email: String, password: String): Result<AuthAccountState> {
+    override suspend fun signInWithEmail(
+        email: String,
+        password: String,
+    ): Result<AuthOperationResult> {
         val cleanEmail = email.trim()
         if (cleanEmail.isEmpty() || password.isEmpty()) {
             return Result.failure(IllegalArgumentException("Enter both your email and password."))
         }
         return runCatching {
             val result = firebaseAuth.signInWithEmailAndPassword(cleanEmail, password).await()
-            result.user.toAuthAccountState()
+            val user = result.user ?: error("Sign-in returned no account.")
+            AuthOperationResult(
+                account = user.toSignedInAccountState(),
+                isNewUser = result.additionalUserInfo?.isNewUser == true,
+            )
         }.recoverCatching { throwable ->
             throw IllegalStateException(mapFriendlyAuthError(throwable), throwable)
         }
@@ -148,6 +155,17 @@ class FirebaseAuthServiceImpl @Inject constructor(
         }
     }
 
+    override suspend fun updateDisplayName(displayName: String): Result<Unit> {
+        val user = firebaseAuth.currentUser ?: return Result.success(Unit)
+        return runCatching {
+            val update = UserProfileChangeRequest.Builder()
+                .setDisplayName(displayName.trim())
+                .build()
+            user.updateProfile(update).await()
+            Unit
+        }
+    }
+
     override suspend fun signOut() {
         firebaseAuth.signOut()
     }
@@ -163,13 +181,13 @@ class FirebaseAuthServiceImpl @Inject constructor(
         }
     }
 
-    private fun FirebaseUser?.toAuthAccountState(): AuthAccountState =
-        if (this == null) {
+    private fun FirebaseUser?.toSignedInAccountState(): AuthAccountState =
+        if (this == null || isAnonymous) {
             AuthAccountState(
                 uid = null,
                 email = null,
                 displayName = null,
-                isAnonymous = true,
+                isAnonymous = false,
                 isAuthenticated = false,
             )
         } else {
@@ -177,27 +195,35 @@ class FirebaseAuthServiceImpl @Inject constructor(
                 uid = uid,
                 email = email,
                 displayName = displayName,
-                isAnonymous = isAnonymous,
+                isAnonymous = false,
                 isAuthenticated = true,
             )
         }
 
     companion object {
         fun mapFriendlyAuthError(throwable: Throwable): String = when (throwable) {
-            is FirebaseAuthWeakPasswordException -> "Please choose a stronger password (at least 6 characters)."
-            is FirebaseAuthInvalidCredentialsException -> "That email or password doesn't look right. Please check and try again."
-            is FirebaseAuthInvalidUserException -> "No account was found with that email address."
-            is FirebaseAuthUserCollisionException -> "An account already exists with this email. Sign in instead — your local guest data will stay safe."
-            is FirebaseAuthRecentLoginRequiredException -> "For security, please sign out and sign back in before deleting your account."
-            is FirebaseNetworkException -> "You appear to be offline. Your local data is safe; try again when connected."
+            is FirebaseAuthWeakPasswordException ->
+                "Please choose a stronger password (at least 6 characters)."
+            is FirebaseAuthInvalidCredentialsException ->
+                "That email or password doesn't look right. Please check and try again."
+            is FirebaseAuthInvalidUserException ->
+                "No account was found with that email address."
+            is FirebaseAuthUserCollisionException ->
+                "An account already exists with this email. Please sign in instead."
+            is FirebaseAuthRecentLoginRequiredException ->
+                "For your security, please sign out and sign back in before deleting your account."
+            is FirebaseNetworkException ->
+                "Unable to connect right now. Check your internet connection and try again."
             else -> {
                 val msg = throwable.message.orEmpty()
                 when {
                     msg.contains("ADMIN_ONLY_OPERATION", ignoreCase = true) ||
                         msg.contains("OPERATION_NOT_ALLOWED", ignoreCase = true) ->
-                        "This sign-in method isn't enabled in Firebase Console yet. Enable Anonymous and Email/Password providers in Authentication > Sign-in method."
+                        "This sign-in option is temporarily unavailable. Please try another method."
+                    msg.contains("network", ignoreCase = true) ->
+                        "Unable to connect right now. Check your internet connection and try again."
                     msg.isNotBlank() -> msg
-                    else -> "Authentication could not be completed. Please try again."
+                    else -> "Sign-in could not be completed. Please try again."
                 }
             }
         }

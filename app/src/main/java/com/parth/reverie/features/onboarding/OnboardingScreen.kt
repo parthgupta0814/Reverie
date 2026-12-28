@@ -1,6 +1,9 @@
 package com.parth.reverie.features.onboarding
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -9,6 +12,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +35,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,10 +59,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.parth.reverie.core.designsystem.components.AppCard
 import com.parth.reverie.core.designsystem.components.CustomTextField
+import com.parth.reverie.core.designsystem.components.GoalsMultiSelectGrid
 import com.parth.reverie.core.designsystem.components.PrimaryButton
 import com.parth.reverie.core.designsystem.illustrations.CelestialCrescentIllustration
 import com.parth.reverie.core.designsystem.theme.ReverieSpacing
 import com.parth.reverie.core.designsystem.theme.ReverieThemeDefaults
+import com.parth.reverie.core.firebase.ProfileAvatar
 import com.parth.reverie.domain.models.MainIntention
 
 @Composable
@@ -66,6 +73,14 @@ fun OnboardingRoute(
     viewModel: OnboardingViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.onAvatarSelected(uri)
+        }
+    }
 
     LaunchedEffect(uiState.isCompleted) {
         if (uiState.isCompleted) {
@@ -80,7 +95,13 @@ fun OnboardingRoute(
     OnboardingScreen(
         uiState = uiState,
         onNameChanged = viewModel::onNameChanged,
-        onIntentionSelected = viewModel::onIntentionSelected,
+        onPickAvatar = {
+            photoPicker.launch(
+                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+            )
+        },
+        onRemoveAvatar = viewModel::onRemoveAvatar,
+        onToggleGoal = viewModel::onGoalToggled,
         onCustomIntentionChanged = viewModel::onCustomIntentionChanged,
         onNext = viewModel::onNextStep,
         onSkip = viewModel::onSkipCurrentStep,
@@ -93,7 +114,9 @@ fun OnboardingRoute(
 fun OnboardingScreen(
     uiState: OnboardingUiState,
     onNameChanged: (String) -> Unit,
-    onIntentionSelected: (MainIntention) -> Unit,
+    onPickAvatar: () -> Unit,
+    onRemoveAvatar: () -> Unit,
+    onToggleGoal: (MainIntention) -> Unit,
     onCustomIntentionChanged: (String) -> Unit,
     onNext: () -> Unit,
     onSkip: () -> Unit,
@@ -138,20 +161,25 @@ fun OnboardingScreen(
                 when (step) {
                     OnboardingStep.WELCOME -> WelcomeStep(
                         nameInput = uiState.nameInput,
+                        avatarPreviewPath = uiState.avatarPreviewPath,
+                        isPreparingAvatar = uiState.isPreparingAvatar,
                         onNameChanged = onNameChanged,
+                        onPickAvatar = onPickAvatar,
+                        onRemoveAvatar = onRemoveAvatar,
                         onContinue = onNext,
                     )
 
-                    OnboardingStep.INTENTION -> IntentionStep(
-                        selectedIntention = uiState.selectedIntention,
+                    OnboardingStep.INTENTION -> GoalsStep(
+                        selectedGoalIds = uiState.selectedGoalIds,
                         customIntentionInput = uiState.customIntentionInput,
-                        onIntentionSelected = onIntentionSelected,
+                        onToggleGoal = onToggleGoal,
                         onCustomIntentionChanged = onCustomIntentionChanged,
                         onContinue = onNext,
                     )
 
                     OnboardingStep.READY -> ReadyStep(
                         name = uiState.nameInput.trim(),
+                        avatarPreviewPath = uiState.avatarPreviewPath,
                         intentionLabel = uiState.resolvedIntentionLabel,
                         isSaving = uiState.isSaving,
                         errorMessage = uiState.errorMessage,
@@ -226,10 +254,16 @@ private fun OnboardingTopBar(
 @Composable
 private fun WelcomeStep(
     nameInput: String,
+    avatarPreviewPath: String?,
+    isPreparingAvatar: Boolean,
     onNameChanged: (String) -> Unit,
+    onPickAvatar: () -> Unit,
+    onRemoveAvatar: () -> Unit,
     onContinue: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
+    val extended = ReverieThemeDefaults.colors
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -238,8 +272,6 @@ private fun WelcomeStep(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(modifier = Modifier.height(ReverieSpacing.lg))
-        CelestialCrescentIllustration(size = 186.dp)
-        Spacer(modifier = Modifier.height(ReverieSpacing.xl))
         Text(
             text = "Make space for what matters.",
             style = MaterialTheme.typography.displayMedium,
@@ -247,20 +279,78 @@ private fun WelcomeStep(
             textAlign = TextAlign.Center,
             modifier = Modifier.semantics { heading() },
         )
-        Spacer(modifier = Modifier.height(ReverieSpacing.sm))
+        Spacer(modifier = Modifier.height(ReverieSpacing.xs))
         Text(
-            text = "Visualize. Reflect. Grow.",
+            text = "Personalize your profile to begin.",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(ReverieSpacing.xxl))
+        Spacer(modifier = Modifier.height(ReverieSpacing.xl))
+
+        // Circular avatar preview with gallery picker badge
+        Box(
+            modifier = Modifier
+                .size(104.dp)
+                .clickable(enabled = !isPreparingAvatar, onClick = onPickAvatar),
+            contentAlignment = Alignment.Center,
+        ) {
+            ProfileAvatar(
+                localPath = avatarPreviewPath,
+                remoteUrl = null,
+                displayName = nameInput,
+                size = 96.dp,
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onBackground),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isPreparingAvatar) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = extended.secondaryBackground,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.CameraAlt,
+                        contentDescription = "Choose profile picture",
+                        tint = extended.secondaryBackground,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = onPickAvatar) {
+                Text(
+                    text = if (avatarPreviewPath != null) "Change photo" else "Add photo",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = extended.accent,
+                )
+            }
+            if (avatarPreviewPath != null) {
+                TextButton(onClick = onRemoveAvatar) {
+                    Text(
+                        text = "Remove",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(ReverieSpacing.lg))
         CustomTextField(
             value = nameInput,
             onValueChange = onNameChanged,
-            label = "What should we call you? (Optional)",
+            label = "What should we call you?",
             placeholder = "Enter your first name",
-            supportingText = "Stored privately on this device. No account needed.",
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Words,
                 imeAction = ImeAction.Done,
@@ -285,15 +375,14 @@ private fun WelcomeStep(
 }
 
 @Composable
-private fun IntentionStep(
-    selectedIntention: MainIntention?,
+private fun GoalsStep(
+    selectedGoalIds: List<String>,
     customIntentionInput: String,
-    onIntentionSelected: (MainIntention) -> Unit,
+    onToggleGoal: (MainIntention) -> Unit,
     onCustomIntentionChanged: (String) -> Unit,
     onContinue: () -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
-    val extended = ReverieThemeDefaults.colors
 
     Column(
         modifier = Modifier
@@ -310,69 +399,22 @@ private fun IntentionStep(
         )
         Spacer(modifier = Modifier.height(ReverieSpacing.xs))
         Text(
-            text = "Choose a goal to set your intention.",
+            text = "Select as many goals as resonate with you right now.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(ReverieSpacing.xl))
 
-        Column(verticalArrangement = Arrangement.spacedBy(ReverieSpacing.sm)) {
-            MainIntention.entries.forEach { intention ->
-                val isSelected = selectedIntention == intention
-                AppCard(
-                    onClick = { onIntentionSelected(intention) },
-                    selected = isSelected,
-                    modifier = Modifier.fillMaxWidth(),
-                    elevation = if (isSelected) 2.dp else 0.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = intention.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onBackground,
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = intention.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (isSelected) {
-                            Box(
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .clip(CircleShape)
-                                    .background(extended.accent),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Check,
-                                    contentDescription = "Selected",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        GoalsMultiSelectGrid(
+            selectedGoalIds = selectedGoalIds,
+            onToggleGoal = onToggleGoal,
+        )
 
-        Spacer(modifier = Modifier.height(ReverieSpacing.lg))
+        Spacer(modifier = Modifier.height(ReverieSpacing.xl))
         CustomTextField(
             value = customIntentionInput,
             onValueChange = onCustomIntentionChanged,
-            label = if (selectedIntention == MainIntention.OTHER) {
-                "Your intention"
-            } else {
-                "Or write a custom intention (Optional)"
-            },
+            label = "Write a personal intention (Optional)",
             placeholder = "e.g., Cultivate quiet confidence each morning",
             singleLine = false,
             minLines = 2,
@@ -386,6 +428,7 @@ private fun IntentionStep(
             ),
         )
 
+        Spacer(modifier = Modifier.weight(1f, fill = true))
         Spacer(modifier = Modifier.height(ReverieSpacing.xl))
         PrimaryButton(
             text = "Continue",
@@ -400,6 +443,7 @@ private fun IntentionStep(
 @Composable
 private fun ReadyStep(
     name: String,
+    avatarPreviewPath: String?,
     intentionLabel: String,
     isSaving: Boolean,
     errorMessage: String?,
@@ -415,7 +459,16 @@ private fun ReadyStep(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(modifier = Modifier.height(ReverieSpacing.xl))
-        CelestialCrescentIllustration(size = 152.dp)
+        if (!avatarPreviewPath.isNullOrBlank()) {
+            ProfileAvatar(
+                localPath = avatarPreviewPath,
+                remoteUrl = null,
+                displayName = name,
+                size = 112.dp,
+            )
+        } else {
+            CelestialCrescentIllustration(size = 152.dp)
+        }
         Spacer(modifier = Modifier.height(ReverieSpacing.xl))
         Text(
             text = if (name.isNotEmpty()) "Your space is ready, $name." else "Your space is ready.",
@@ -426,7 +479,7 @@ private fun ReadyStep(
         )
         Spacer(modifier = Modifier.height(ReverieSpacing.sm))
         Text(
-            text = "Everything stays calmly stored on your device. No sign-in required.",
+            text = "Your rituals, reflections, and goals will stay with your account wherever you sign in.",
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -441,14 +494,14 @@ private fun ReadyStep(
                 elevation = 0.dp,
             ) {
                 Text(
-                    text = "CURRENT INTENTION",
+                    text = "YOUR GOALS & INTENTION",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.secondary,
                 )
                 Spacer(modifier = Modifier.height(ReverieSpacing.xs))
                 Text(
                     text = intentionLabel,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
             }
@@ -467,7 +520,7 @@ private fun ReadyStep(
         Spacer(modifier = Modifier.weight(1f, fill = true))
         Spacer(modifier = Modifier.height(ReverieSpacing.xxl))
         PrimaryButton(
-            text = "Continue",
+            text = "Enter Reverie",
             onClick = onComplete,
             isLoading = isSaving,
         )

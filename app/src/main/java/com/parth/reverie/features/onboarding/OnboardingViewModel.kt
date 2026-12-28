@@ -1,7 +1,11 @@
 package com.parth.reverie.features.onboarding
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.parth.reverie.core.firebase.ProfileAvatarManager
+import com.parth.reverie.core.firebase.ReverieAuthService
+import com.parth.reverie.domain.models.GoalSelectionCodec
 import com.parth.reverie.domain.models.MainIntention
 import com.parth.reverie.domain.usecases.CompleteOnboardingUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,17 +32,27 @@ enum class OnboardingStep(val index: Int) {
 data class OnboardingUiState(
     val currentStep: OnboardingStep = OnboardingStep.WELCOME,
     val nameInput: String = "",
-    val selectedIntention: MainIntention? = null,
+    val selectedGoalIds: List<String> = emptyList(),
     val customIntentionInput: String = "",
+    val avatarPreviewPath: String? = null,
+    val isPreparingAvatar: Boolean = false,
     val isSaving: Boolean = false,
     val isCompleted: Boolean = false,
     val errorMessage: String? = null,
 ) {
+    // Backward-compatible single selection accessor for existing tests/helpers
+    val selectedIntention: MainIntention?
+        get() = selectedGoalIds.firstOrNull()?.let { MainIntention.fromId(it) }
+
     val resolvedIntentionLabel: String
         get() {
             val custom = customIntentionInput.trim()
-            if (custom.isNotEmpty()) return custom
-            return selectedIntention?.title.orEmpty()
+            val titles = GoalSelectionCodec.resolveTitles(selectedGoalIds)
+            return when {
+                custom.isNotEmpty() && titles.isNotEmpty() -> "${titles.filterNot { it == MainIntention.OTHER.title }.joinToString(" · ")}${if (titles.any { it != MainIntention.OTHER.title }) " · " else ""}$custom"
+                custom.isNotEmpty() -> custom
+                else -> titles.joinToString(" · ")
+            }
         }
 
     val totalSteps: Int get() = OnboardingStep.entries.size
@@ -47,35 +61,65 @@ data class OnboardingUiState(
 @HiltViewModel
 class OnboardingViewModel @Inject constructor(
     private val completeOnboardingUseCase: CompleteOnboardingUseCase,
+    private val authService: ReverieAuthService? = null,
+    private val avatarManager: ProfileAvatarManager? = null,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(OnboardingUiState())
+    private val _uiState = MutableStateFlow(
+        OnboardingUiState(
+            nameInput = authService?.currentState?.displayName.orEmpty().take(60),
+        ),
+    )
     val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
 
     fun onNameChanged(value: String) {
         _uiState.update { it.copy(nameInput = value.take(60), errorMessage = null) }
     }
 
-    fun onIntentionSelected(intention: MainIntention) {
+    fun onAvatarSelected(uri: Uri) {
+        val manager = avatarManager ?: return
+        val uid = authService?.currentState?.uid.orEmpty()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPreparingAvatar = true, errorMessage = null) }
+            val preview = manager.preparePreviewFile(uri, uid)
+            _uiState.update {
+                it.copy(
+                    avatarPreviewPath = preview ?: it.avatarPreviewPath,
+                    isPreparingAvatar = false,
+                    errorMessage = if (preview == null) "Could not load that image. Please try another photo." else null,
+                )
+            }
+        }
+    }
+
+    fun onRemoveAvatar() {
+        _uiState.update { it.copy(avatarPreviewPath = null) }
+    }
+
+    fun onGoalToggled(goal: MainIntention) {
         _uiState.update { state ->
-            val nextCustom = if (intention == MainIntention.OTHER) state.customIntentionInput else ""
+            val updated = GoalSelectionCodec.toggle(state.selectedGoalIds, goal.id)
             state.copy(
-                selectedIntention = intention,
-                customIntentionInput = nextCustom,
+                selectedGoalIds = updated,
                 errorMessage = null,
             )
         }
     }
 
+    fun onIntentionSelected(intention: MainIntention) {
+        onGoalToggled(intention)
+    }
+
     fun onCustomIntentionChanged(value: String) {
         _uiState.update { state ->
+            val updatedGoals = if (value.isNotBlank() && MainIntention.OTHER.id !in state.selectedGoalIds) {
+                state.selectedGoalIds + MainIntention.OTHER.id
+            } else {
+                state.selectedGoalIds
+            }
             state.copy(
                 customIntentionInput = value.take(120),
-                selectedIntention = if (value.isNotBlank() && state.selectedIntention == null) {
-                    MainIntention.OTHER
-                } else {
-                    state.selectedIntention
-                },
+                selectedGoalIds = updatedGoals,
                 errorMessage = null,
             )
         }
@@ -93,11 +137,12 @@ class OnboardingViewModel @Inject constructor(
             when (state.currentStep) {
                 OnboardingStep.WELCOME -> state.copy(
                     nameInput = "",
+                    avatarPreviewPath = null,
                     currentStep = OnboardingStep.INTENTION,
                     errorMessage = null,
                 )
                 OnboardingStep.INTENTION -> state.copy(
-                    selectedIntention = null,
+                    selectedGoalIds = emptyList(),
                     customIntentionInput = "",
                     currentStep = OnboardingStep.READY,
                     errorMessage = null,
@@ -121,17 +166,39 @@ class OnboardingViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, errorMessage = null) }
             try {
+                val account = authService?.currentState
+                val uid = account?.uid.orEmpty()
+                var localAvatar: String? = null
+                var remoteAvatar: String? = null
+
+                if (!current.avatarPreviewPath.isNullOrBlank() && avatarManager != null && uid.isNotBlank()) {
+                    avatarManager.saveAndUploadAvatar(current.avatarPreviewPath, uid).onSuccess { saved ->
+                        localAvatar = saved.localPath
+                        remoteAvatar = saved.remoteUrl
+                    }
+                }
+
+                val cleanName = current.nameInput.trim()
+                if (cleanName.isNotEmpty()) {
+                    authService?.updateDisplayName(cleanName)
+                }
+
                 completeOnboardingUseCase(
-                    displayName = current.nameInput.trim(),
-                    primaryIntentionId = current.selectedIntention?.id.orEmpty(),
+                    displayName = cleanName,
+                    primaryIntentionId = current.selectedGoalIds.firstOrNull().orEmpty(),
                     customIntention = current.customIntentionInput.trim(),
+                    selectedGoalIds = current.selectedGoalIds,
+                    avatarUrl = remoteAvatar,
+                    avatarLocalPath = localAvatar,
+                    email = account?.email,
+                    uid = uid,
                 )
                 _uiState.update { it.copy(isSaving = false, isCompleted = true) }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isSaving = false,
-                        errorMessage = "Could not save your preferences locally. Please try again.",
+                        errorMessage = "Could not save your profile right now. Please try again.",
                     )
                 }
             }

@@ -10,8 +10,11 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.parth.reverie.core.database.ReverieDatabase
 import com.parth.reverie.core.database.dao.SyncQueueDao
 import com.parth.reverie.core.database.entity.SyncQueueEntity
+import com.parth.reverie.core.notifications.DailyReminderScheduler
+import com.parth.reverie.core.notifications.RitualReminderScheduler
 import com.parth.reverie.data.remote.SyncBoundary
 import com.parth.reverie.domain.models.CloudSyncSummary
 import com.parth.reverie.domain.models.ProEntitlement
@@ -24,12 +27,21 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -47,10 +59,21 @@ class CloudSyncManager @Inject constructor(
     private val authService: ReverieAuthService,
     private val firestoreSyncService: FirestoreSyncService,
     private val syncQueueDao: SyncQueueDao,
-    private val preferencesRepository: PreferencesRepository,
+    private val database: ReverieDatabase,
+    private val preferencesRepositoryLazy: dagger.Lazy<PreferencesRepository>,
+    private val avatarManager: ProfileAvatarManager,
+    private val dailyReminderScheduler: DailyReminderScheduler,
+    private val ritualReminderScheduler: RitualReminderScheduler,
 ) : SyncBoundary {
 
+    private val preferencesRepository: PreferencesRepository
+        get() = preferencesRepositoryLazy.get()
+
     override val isSyncAvailable: Boolean = true
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val syncMutex = Mutex()
+    private var debounceJob: Job? = null
 
     private val _syncSummary = MutableStateFlow(CloudSyncSummary())
     val syncSummary: StateFlow<CloudSyncSummary> = _syncSummary.asStateFlow()
@@ -68,28 +91,39 @@ class CloudSyncManager @Inject constructor(
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    suspend fun enqueueChange(
-        entityType: String,
-        entityId: String,
-        operation: SyncOperation = SyncOperation.UPSERT,
-        payloadJson: String = "{}",
-        updatedAtEpochMs: Long = System.currentTimeMillis(),
-        version: Int = 1,
-    ) {
+    /**
+     * Triggered automatically whenever local data is created, updated, or deleted.
+     * Debounces rapid writes and falls back to WorkManager when offline.
+     */
+    override fun notifyDataChanged() {
+        val account = authService.currentState
+        if (!account.isSignedInAccount) return
+        debounceJob?.cancel()
+        debounceJob = scope.launch {
+            delay(1_200L)
+            if (isOnline()) {
+                syncNow()
+            } else {
+                scheduleAutoSyncWhenConnected()
+            }
+        }
+    }
+
+    override suspend fun enqueueDeletion(entityType: String, entityId: String) {
         syncQueueDao.upsert(
             SyncQueueEntity(
                 entityType = entityType,
                 entityId = entityId,
-                operation = operation.storageValue,
-                payloadJson = payloadJson,
-                updatedAtEpochMs = updatedAtEpochMs,
-                version = version,
+                operation = SyncOperation.DELETE.storageValue,
+                payloadJson = "{}",
+                updatedAtEpochMs = System.currentTimeMillis(),
+                version = 1,
                 status = "PENDING",
                 retryCount = 0,
                 nextRetryAtEpochMs = 0L,
             ),
         )
-        scheduleAutoSyncWhenConnected()
+        notifyDataChanged()
     }
 
     fun scheduleAutoSyncWhenConnected() {
@@ -108,54 +142,54 @@ class CloudSyncManager @Inject constructor(
         }
     }
 
-    suspend fun syncNow(): Result<CloudSyncCounts> {
+    /**
+     * Ensures strict per-user data isolation when signing in or switching accounts,
+     * then immediately restores/synchronizes the signed-in user's cloud data.
+     */
+    suspend fun syncAfterAuthentication(): Result<CloudSyncCounts> {
+        val account = authService.currentState
+        val uid = account.uid ?: return Result.failure(IllegalStateException("Please sign in to continue."))
+        val prefs = preferencesRepository.preferences.first()
+        if (prefs.lastAuthenticatedUid.isNotBlank() && prefs.lastAuthenticatedUid != uid) {
+            clearLocalUserData()
+        }
+        preferencesRepository.setLastAuthenticatedUid(uid)
+        val result = syncNow()
+        if (result.isFailure) {
+            scheduleAutoSyncWhenConnected()
+        }
+        return result
+    }
+
+    suspend fun syncNow(): Result<CloudSyncCounts> = syncMutex.withLock {
         val prefs = preferencesRepository.preferences.first()
         val account = authService.currentState
 
+        if (!account.isSignedInAccount || account.uid.isNullOrBlank()) {
+            return Result.failure(IllegalStateException("Sign in required."))
+        }
+
         if (!isOnline()) {
-            _syncSummary.update {
-                it.copy(
-                    status = SyncStatus.OFFLINE,
-                    lastSyncedAtEpochMs = prefs.lastSyncedAtEpochMs,
-                    lastError = "You are offline. Changes will sync automatically when connected.",
-                )
-            }
+            _syncSummary.update { it.copy(status = SyncStatus.OFFLINE) }
             scheduleAutoSyncWhenConnected()
-            return Result.failure(IllegalStateException("Offline"))
+            return Result.failure(IllegalStateException("Currently offline."))
         }
 
-        if (!account.isAuthenticated || account.uid.isNullOrBlank()) {
-            // Try establishing anonymous guest session cleanly if enabled
-            val guestAttempt = authService.ensureGuestAnonymousSession()
-            if (guestAttempt.isFailure) {
-                val msg = guestAttempt.exceptionOrNull()?.message ?: "Sign in required to sync to cloud."
-                _syncSummary.update {
-                    it.copy(
-                        status = SyncStatus.ERROR,
-                        lastSyncedAtEpochMs = prefs.lastSyncedAtEpochMs,
-                        lastError = msg,
-                    )
-                }
-                return Result.failure(IllegalStateException(msg))
-            }
+        val uid = account.uid
+        if (prefs.lastAuthenticatedUid.isNotBlank() && prefs.lastAuthenticatedUid != uid) {
+            clearLocalUserData()
         }
+        preferencesRepository.setLastAuthenticatedUid(uid)
 
-        val activeAccount = authService.currentState
-        val uid = activeAccount.uid ?: return Result.failure(IllegalStateException("Missing Firebase UID."))
-
-        _syncSummary.update {
-            it.copy(
-                status = SyncStatus.SYNCING,
-                lastError = null,
-            )
-        }
+        _syncSummary.update { it.copy(status = SyncStatus.SYNCING, lastError = null) }
 
         return runCatching {
             val now = System.currentTimeMillis()
             val counts = firestoreSyncService.syncUserData(
                 uid = uid,
-                accountState = activeAccount,
+                accountState = account,
                 preferences = prefs,
+                preferencesRepository = preferencesRepository,
                 nowEpochMs = now,
             )
             preferencesRepository.setCloudSyncMetadata(
@@ -173,7 +207,7 @@ class CloudSyncManager @Inject constructor(
             )
             counts
         }.onFailure { error ->
-            val friendly = error.message ?: "Cloud backup failed. Will retry automatically."
+            val friendly = error.message ?: "Sync delayed — retrying automatically."
             val pending = syncQueueDao.getAll()
             val now = System.currentTimeMillis()
             pending.forEach { item ->
@@ -187,34 +221,54 @@ class CloudSyncManager @Inject constructor(
                     )
                 }
             }
-            preferencesRepository.setCloudSyncMetadata(
-                lastSyncedAtEpochMs = prefs.lastSyncedAtEpochMs,
-                lastSyncError = friendly,
-            )
+            scheduleAutoSyncWhenConnected()
             _syncSummary.update {
                 it.copy(
                     status = SyncStatus.ERROR,
                     pendingCount = pending.size,
-                    lastSyncedAtEpochMs = prefs.lastSyncedAtEpochMs,
                     lastError = friendly,
                 )
             }
         }
     }
 
-    suspend fun refreshEntitlementOnly() {
-        val uid = authService.currentState.uid ?: return
-        if (!isOnline()) return
-        _proEntitlement.value = firestoreSyncService.fetchProEntitlement(uid)
+    /**
+     * Flushes any pending changes (best effort), clears local user-scoped data so another
+     * account signing in on this device cannot see it, cancels alarms, and signs out.
+     */
+    suspend fun signOutCleanly() {
+        debounceJob?.cancel()
+        if (authService.currentState.isSignedInAccount && isOnline()) {
+            runCatching { syncNow() }
+        }
+        clearLocalUserData()
+        authService.signOut()
+        GoogleCredentialHelper.clearCredentialState(context)
     }
 
-    suspend fun deleteCloudDataForCurrentUser(): Result<Unit> {
+    suspend fun deleteAccountAndAllData(): Result<Unit> {
+        debounceJob?.cancel()
         val uid = authService.currentState.uid
-            ?: return Result.failure(IllegalStateException("No authenticated user."))
+            ?: return Result.failure(IllegalStateException("No signed-in account."))
         return runCatching {
+            runCatching { avatarManager.deleteAvatar(uid, preferencesRepository.preferences.first().avatarLocalPath) }
             firestoreSyncService.deleteAllUserCloudData(uid)
-            syncQueueDao.clearAll()
-            preferencesRepository.setCloudSyncMetadata(lastSyncedAtEpochMs = 0L, lastSyncError = "")
+            authService.deleteCurrentAccount().getOrThrow()
+            clearLocalUserData()
+            GoogleCredentialHelper.clearCredentialState(context)
+        }
+    }
+
+    suspend fun clearLocalUserData() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val enabledRituals = database.ritualDao().getEnabledOnce()
+                enabledRituals.forEach { ritualReminderScheduler.cancelForRitual(it.id) }
+            }
+            dailyReminderScheduler.cancelDaily()
+            database.clearAllTables()
+            avatarManager.clearLocalAvatars()
+            preferencesRepository.clearUserSessionData()
             _proEntitlement.value = ProEntitlement()
             _syncSummary.value = CloudSyncSummary()
         }

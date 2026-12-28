@@ -17,30 +17,55 @@ enum class MainIntention(
     val title: String,
     val subtitle: String,
 ) {
-    STUDY_CAREER(
-        id = "study_career",
-        title = "Study & Career",
-        subtitle = "Focus, mastery, and purposeful work",
-    ),
-    WELLBEING(
-        id = "wellbeing",
-        title = "Wellbeing",
-        subtitle = "Rest, vitality, and calm routines",
-    ),
-    RELATIONSHIPS(
-        id = "relationships",
-        title = "Relationships",
-        subtitle = "Presence, connection, and compassion",
-    ),
     PERSONAL_GROWTH(
         id = "personal_growth",
         title = "Personal Growth",
         subtitle = "Self-awareness, habits, and clarity",
     ),
+    CONFIDENCE(
+        id = "confidence",
+        title = "Confidence",
+        subtitle = "Self-trust and grounded presence",
+    ),
+    STUDY_CAREER(
+        id = "study_career",
+        title = "Career Success",
+        subtitle = "Focus, mastery, and purposeful work",
+    ),
     FINANCIAL_GOALS(
         id = "financial_goals",
-        title = "Financial Goals",
+        title = "Financial Abundance",
         subtitle = "Stability, intention, and abundance",
+    ),
+    RELATIONSHIPS(
+        id = "relationships",
+        title = "Better Relationships",
+        subtitle = "Presence, connection, and compassion",
+    ),
+    WELLBEING(
+        id = "wellbeing",
+        title = "Health & Wellbeing",
+        subtitle = "Rest, vitality, and calm routines",
+    ),
+    MINDFULNESS(
+        id = "mindfulness",
+        title = "Mindfulness",
+        subtitle = "Slowing down and noticing each moment",
+    ),
+    INNER_PEACE(
+        id = "inner_peace",
+        title = "Inner Peace",
+        subtitle = "Stillness, acceptance, and emotional ease",
+    ),
+    CREATIVITY(
+        id = "creativity",
+        title = "Creativity",
+        subtitle = "Curiosity, expression, and fresh ideas",
+    ),
+    SPIRITUAL_GROWTH(
+        id = "spiritual_growth",
+        title = "Spiritual Growth",
+        subtitle = "Meaning, gratitude, and deeper connection",
     ),
     OTHER(
         id = "other",
@@ -52,6 +77,34 @@ enum class MainIntention(
     companion object {
         fun fromId(id: String?): MainIntention? = entries.firstOrNull { it.id == id }
     }
+}
+
+/**
+ * Encodes/decodes multiple selected goals while migrating legacy single-goal profiles safely.
+ */
+object GoalSelectionCodec {
+    fun decode(csv: String?, legacyPrimaryId: String? = null): List<String> {
+        val fromCsv = csv.orEmpty()
+            .split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        if (fromCsv.isNotEmpty()) return fromCsv
+        val legacy = legacyPrimaryId?.trim().orEmpty()
+        return if (legacy.isNotEmpty()) listOf(legacy) else emptyList()
+    }
+
+    fun encode(goalIds: Collection<String>): String =
+        goalIds.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .joinToString(",")
+
+    fun toggle(currentIds: List<String>, goalId: String): List<String> =
+        if (goalId in currentIds) currentIds.filterNot { it == goalId } else currentIds + goalId
+
+    fun resolveTitles(goalIds: List<String>): List<String> =
+        goalIds.distinct().map { id -> MainIntention.fromId(id)?.title ?: id }
 }
 
 enum class JournalCategory(
@@ -98,23 +151,41 @@ data class UserProfile(
     val id: Long = 1L,
     val displayName: String = "",
     val primaryIntention: String = "",
+    val selectedGoalIds: List<String> = emptyList(),
     val customIntention: String? = null,
+    val avatarUrl: String? = null,
+    val avatarLocalPath: String? = null,
+    val email: String? = null,
     val createdAtEpochMs: Long = 0L,
     val updatedAtEpochMs: Long = 0L,
 ) {
+    val effectiveGoalIds: List<String>
+        get() = if (selectedGoalIds.isNotEmpty()) {
+            selectedGoalIds.distinct()
+        } else {
+            GoalSelectionCodec.decode(null, primaryIntention)
+        }
+
     val resolvedIntentionLabel: String
         get() {
             val custom = customIntention?.trim().orEmpty()
             if (custom.isNotEmpty()) return custom
-            return MainIntention.fromId(primaryIntention)?.title ?: primaryIntention
+            val titles = GoalSelectionCodec.resolveTitles(effectiveGoalIds)
+            return titles.joinToString(" · ")
         }
 }
 
 data class UserPreferences(
     val onboardingCompleted: Boolean = false,
+    val onboardingCompletedForUid: String = "",
+    val notificationPermissionPrompted: Boolean = false,
+    val notificationsEnabled: Boolean = true,
     val userName: String = "",
     val primaryIntentionId: String = "",
+    val selectedGoalIds: List<String> = emptyList(),
     val customIntention: String = "",
+    val avatarUrl: String = "",
+    val avatarLocalPath: String = "",
     val themeMode: ThemeMode = ThemeMode.WARM_LIGHT,
     val dailyRemindersEnabled: Boolean = false,
     val reminderHour: Int = 8,
@@ -128,7 +199,15 @@ data class UserPreferences(
     val lastSyncedAtEpochMs: Long = 0L,
     val lastSyncError: String = "",
     val cloudAutoSyncEnabled: Boolean = true,
-)
+    val lastAuthenticatedUid: String = "",
+) {
+    val effectiveGoalIds: List<String>
+        get() = if (selectedGoalIds.isNotEmpty()) {
+            selectedGoalIds.distinct()
+        } else {
+            GoalSelectionCodec.decode(null, primaryIntentionId)
+        }
+}
 
 data class Ritual(
     val id: Long,

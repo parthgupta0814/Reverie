@@ -1,6 +1,7 @@
 package com.parth.reverie.domain.usecases
 
 import com.parth.reverie.core.common.TimeProvider
+import com.parth.reverie.domain.models.GoalSelectionCodec
 import com.parth.reverie.domain.models.UserPreferences
 import com.parth.reverie.domain.models.UserProfile
 import com.parth.reverie.domain.repositories.PreferencesRepository
@@ -15,29 +16,47 @@ class CompleteOnboardingUseCase @Inject constructor(
 ) {
     suspend operator fun invoke(
         displayName: String,
-        primaryIntentionId: String,
-        customIntention: String,
+        primaryIntentionId: String = "",
+        customIntention: String = "",
+        selectedGoalIds: List<String> = emptyList(),
+        avatarUrl: String? = null,
+        avatarLocalPath: String? = null,
+        email: String? = null,
+        uid: String = "",
     ) {
         val now = timeProvider.nowEpochMs()
         val existing = userProfileRepository.getProfile()
         val cleanName = displayName.trim()
-        val cleanIntention = primaryIntentionId.trim()
+        val goals = if (selectedGoalIds.isNotEmpty()) {
+            selectedGoalIds.distinct()
+        } else {
+            GoalSelectionCodec.decode(null, primaryIntentionId)
+        }
+        val primaryId = goals.firstOrNull().orEmpty()
         val cleanCustom = customIntention.trim().ifBlank { null }
 
         userProfileRepository.saveProfile(
             UserProfile(
                 id = existing?.id ?: 1L,
                 displayName = cleanName,
-                primaryIntention = cleanIntention,
+                primaryIntention = primaryId,
+                selectedGoalIds = goals,
                 customIntention = cleanCustom,
+                avatarUrl = avatarUrl ?: existing?.avatarUrl,
+                avatarLocalPath = avatarLocalPath ?: existing?.avatarLocalPath,
+                email = email ?: existing?.email,
                 createdAtEpochMs = existing?.createdAtEpochMs ?: now,
                 updatedAtEpochMs = now,
             ),
         )
         preferencesRepository.saveOnboardingResult(
             userName = cleanName,
-            primaryIntentionId = cleanIntention,
+            primaryIntentionId = primaryId,
             customIntention = cleanCustom.orEmpty(),
+            selectedGoalIds = goals,
+            avatarUrl = avatarUrl ?: existing?.avatarUrl,
+            avatarLocalPath = avatarLocalPath ?: existing?.avatarLocalPath,
+            uid = uid,
         )
     }
 }
@@ -49,29 +68,48 @@ class SaveUserProfileUseCase @Inject constructor(
 ) {
     suspend operator fun invoke(
         displayName: String,
-        primaryIntentionId: String,
-        customIntention: String,
+        primaryIntentionId: String = "",
+        customIntention: String = "",
+        selectedGoalIds: List<String> = emptyList(),
+        avatarUrl: String? = null,
+        avatarLocalPath: String? = null,
+        clearAvatar: Boolean = false,
+        email: String? = null,
     ) {
         val now = timeProvider.nowEpochMs()
         val existing = userProfileRepository.getProfile()
         val cleanName = displayName.trim()
-        val cleanIntention = primaryIntentionId.trim()
+        val goals = if (selectedGoalIds.isNotEmpty()) {
+            selectedGoalIds.distinct()
+        } else {
+            GoalSelectionCodec.decode(null, primaryIntentionId)
+        }
+        val primaryId = goals.firstOrNull().orEmpty()
         val cleanCustom = customIntention.trim().ifBlank { null }
+        val finalAvatarUrl = if (clearAvatar) null else (avatarUrl ?: existing?.avatarUrl)
+        val finalAvatarLocal = if (clearAvatar) null else (avatarLocalPath ?: existing?.avatarLocalPath)
 
         userProfileRepository.saveProfile(
             UserProfile(
                 id = existing?.id ?: 1L,
                 displayName = cleanName,
-                primaryIntention = cleanIntention,
+                primaryIntention = primaryId,
+                selectedGoalIds = goals,
                 customIntention = cleanCustom,
+                avatarUrl = finalAvatarUrl,
+                avatarLocalPath = finalAvatarLocal,
+                email = email ?: existing?.email,
                 createdAtEpochMs = existing?.createdAtEpochMs ?: now,
                 updatedAtEpochMs = now,
             ),
         )
         preferencesRepository.updateUserProfileSummary(
             userName = cleanName,
-            primaryIntentionId = cleanIntention,
+            primaryIntentionId = primaryId,
             customIntention = cleanCustom.orEmpty(),
+            selectedGoalIds = goals,
+            avatarUrl = finalAvatarUrl.orEmpty(),
+            avatarLocalPath = finalAvatarLocal.orEmpty(),
         )
     }
 }

@@ -125,6 +125,11 @@ object FirebaseModule {
             com.google.firebase.FirebaseApp.getInstance(),
             com.parth.reverie.core.firebase.REVERIE_FIRESTORE_DATABASE_ID,
         )
+
+    @Provides
+    @Singleton
+    fun provideFirebaseStorage(): com.google.firebase.storage.FirebaseStorage =
+        com.google.firebase.storage.FirebaseStorage.getInstance()
 }
 
 @Module
@@ -179,6 +184,12 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindRitualReminderScheduler(impl: AlarmManagerReminderScheduler): RitualReminderScheduler
+
+    @Binds
+    @Singleton
+    abstract fun bindDailyReminderScheduler(
+        impl: com.parth.reverie.core.notifications.AlarmManagerDailyReminderScheduler,
+    ): com.parth.reverie.core.notifications.DailyReminderScheduler
 
     @Binds
     @Singleton

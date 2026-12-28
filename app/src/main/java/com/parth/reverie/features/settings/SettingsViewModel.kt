@@ -1,13 +1,15 @@
 package com.parth.reverie.features.settings
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.parth.reverie.core.firebase.CloudSyncManager
+import com.parth.reverie.core.firebase.ProfileAvatarManager
 import com.parth.reverie.core.firebase.ReverieAuthService
+import com.parth.reverie.core.notifications.DailyReminderScheduler
 import com.parth.reverie.domain.models.AuthAccountState
-import com.parth.reverie.domain.models.CloudSyncSummary
+import com.parth.reverie.domain.models.GoalSelectionCodec
 import com.parth.reverie.domain.models.MainIntention
-import com.parth.reverie.domain.models.ProEntitlement
 import com.parth.reverie.domain.models.ThemeMode
 import com.parth.reverie.domain.models.UserPreferences
 import com.parth.reverie.domain.repositories.PreferencesRepository
@@ -25,21 +27,24 @@ import javax.inject.Inject
 
 data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
-    val statusMessage: String? = null,
-    val isSavingProfile: Boolean = false,
     val accountState: AuthAccountState = AuthAccountState(),
-    val syncSummary: CloudSyncSummary = CloudSyncSummary(),
-    val pendingSyncCount: Int = 0,
-    val proEntitlement: ProEntitlement = ProEntitlement(),
-    val isAccountActionRunning: Boolean = false,
-    val accountStatusMessage: String? = null,
-    val accountErrorMessage: String? = null,
-)
-
-private data class AccountFeedbackState(
-    val isRunning: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
+    val isSavingProfile: Boolean = false,
+    val isAccountActionRunning: Boolean = false,
+    val avatarPreviewPath: String? = null,
+    val isPreparingAvatar: Boolean = false,
+    val hasNotificationPermission: Boolean = true,
+    val systemNotificationsEnabled: Boolean = true,
+)
+
+private data class SettingsFeedback(
+    val isSavingProfile: Boolean = false,
+    val isAccountActionRunning: Boolean = false,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+    val avatarPreviewPath: String? = null,
+    val isPreparingAvatar: Boolean = false,
 )
 
 @HiltViewModel
@@ -49,88 +54,181 @@ class SettingsViewModel @Inject constructor(
     private val saveUserProfileUseCase: SaveUserProfileUseCase,
     private val authService: ReverieAuthService,
     private val cloudSyncManager: CloudSyncManager,
+    private val avatarManager: ProfileAvatarManager,
+    private val dailyReminderScheduler: DailyReminderScheduler,
 ) : ViewModel() {
 
-    private val statusMessage = MutableStateFlow<String?>(null)
-    private val isSavingProfile = MutableStateFlow(false)
-    private val accountFeedback = MutableStateFlow(AccountFeedbackState())
+    private val feedback = MutableStateFlow(SettingsFeedback())
+    private val permissionTick = MutableStateFlow(0)
 
     val uiState: StateFlow<SettingsUiState> = combine(
-        combine(
-            observePreferencesUseCase(),
-            statusMessage,
-            isSavingProfile,
-        ) { prefs, message, saving ->
-            Triple(prefs, message, saving)
-        },
-        combine(
-            authService.observeAuthState(),
-            cloudSyncManager.syncSummary,
-            cloudSyncManager.observePendingCount(),
-            cloudSyncManager.proEntitlement,
-        ) { account, sync, pending, entitlement ->
-            CloudSnapshot(account, sync, pending, entitlement)
-        },
-        accountFeedback,
-    ) { (prefs, message, saving), cloud, feedback ->
-        val effectiveLastSync = if (cloud.sync.lastSyncedAtEpochMs > 0L) {
-            cloud.sync.lastSyncedAtEpochMs
-        } else {
-            prefs.lastSyncedAtEpochMs
-        }
-        val effectiveError = cloud.sync.lastError ?: prefs.lastSyncError.takeIf { it.isNotBlank() }
+        observePreferencesUseCase(),
+        authService.observeAuthState(),
+        feedback,
+        permissionTick,
+    ) { prefs, account, fb, _ ->
         SettingsUiState(
             preferences = prefs,
-            statusMessage = message,
-            isSavingProfile = saving,
-            accountState = cloud.account,
-            syncSummary = cloud.sync.copy(
-                pendingCount = cloud.pendingCount,
-                lastSyncedAtEpochMs = effectiveLastSync,
-                lastError = effectiveError,
-            ),
-            pendingSyncCount = cloud.pendingCount,
-            proEntitlement = cloud.entitlement,
-            isAccountActionRunning = feedback.isRunning,
-            accountStatusMessage = feedback.statusMessage,
-            accountErrorMessage = feedback.errorMessage,
+            accountState = account,
+            statusMessage = fb.statusMessage,
+            errorMessage = fb.errorMessage,
+            isSavingProfile = fb.isSavingProfile,
+            isAccountActionRunning = fb.isAccountActionRunning,
+            avatarPreviewPath = fb.avatarPreviewPath,
+            isPreparingAvatar = fb.isPreparingAvatar,
+            hasNotificationPermission = dailyReminderScheduler.hasNotificationPermission(),
+            systemNotificationsEnabled = dailyReminderScheduler.areSystemNotificationsEnabled(),
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = SettingsUiState(accountState = authService.currentState),
+        initialValue = SettingsUiState(
+            accountState = authService.currentState,
+            hasNotificationPermission = dailyReminderScheduler.hasNotificationPermission(),
+            systemNotificationsEnabled = dailyReminderScheduler.areSystemNotificationsEnabled(),
+        ),
     )
 
-    private data class CloudSnapshot(
-        val account: AuthAccountState,
-        val sync: CloudSyncSummary,
-        val pendingCount: Int,
-        val entitlement: ProEntitlement,
-    )
+    fun refreshNotificationStatus() {
+        permissionTick.update { it + 1 }
+    }
 
-    fun saveProfile(
-        displayName: String,
-        intention: MainIntention?,
-        customIntention: String,
-    ) {
+    fun onAvatarSelected(uri: Uri) {
+        val uid = authService.currentState.uid.orEmpty()
         viewModelScope.launch {
-            isSavingProfile.value = true
-            try {
-                saveUserProfileUseCase(
-                    displayName = displayName.trim(),
-                    primaryIntentionId = intention?.id.orEmpty(),
-                    customIntention = customIntention.trim(),
+            feedback.update { it.copy(isPreparingAvatar = true, errorMessage = null, statusMessage = null) }
+            val preview = avatarManager.preparePreviewFile(uri, uid)
+            feedback.update {
+                it.copy(
+                    avatarPreviewPath = preview ?: it.avatarPreviewPath,
+                    isPreparingAvatar = false,
+                    errorMessage = if (preview == null) "Could not load that image. Please try another photo." else null,
                 )
-                statusMessage.value = "Saved locally"
-            } finally {
-                isSavingProfile.value = false
             }
         }
     }
 
+    fun discardAvatarPreview() {
+        feedback.update { it.copy(avatarPreviewPath = null) }
+    }
+
+    fun saveAvatarPreview() {
+        val preview = feedback.value.avatarPreviewPath ?: return
+        val uid = authService.currentState.uid ?: return
+        val currentPrefs = uiState.value.preferences
+        viewModelScope.launch {
+            feedback.update { it.copy(isSavingProfile = true, errorMessage = null, statusMessage = null) }
+            avatarManager.saveAndUploadAvatar(preview, uid).fold(
+                onSuccess = { saved ->
+                    saveUserProfileUseCase(
+                        displayName = currentPrefs.userName,
+                        primaryIntentionId = currentPrefs.effectiveGoalIds.firstOrNull().orEmpty(),
+                        customIntention = currentPrefs.customIntention,
+                        selectedGoalIds = currentPrefs.effectiveGoalIds,
+                        avatarUrl = saved.remoteUrl,
+                        avatarLocalPath = saved.localPath,
+                        email = authService.currentState.email,
+                    )
+                    feedback.update {
+                        it.copy(
+                            isSavingProfile = false,
+                            avatarPreviewPath = null,
+                            statusMessage = "Profile photo updated.",
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    feedback.update {
+                        it.copy(
+                            isSavingProfile = false,
+                            errorMessage = error.message ?: "Could not save profile photo.",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun removeAvatar() {
+        val uid = authService.currentState.uid.orEmpty()
+        val currentPrefs = uiState.value.preferences
+        viewModelScope.launch {
+            feedback.update { it.copy(isSavingProfile = true, errorMessage = null, statusMessage = null) }
+            avatarManager.deleteAvatar(uid, currentPrefs.avatarLocalPath)
+            saveUserProfileUseCase(
+                displayName = currentPrefs.userName,
+                primaryIntentionId = currentPrefs.effectiveGoalIds.firstOrNull().orEmpty(),
+                customIntention = currentPrefs.customIntention,
+                selectedGoalIds = currentPrefs.effectiveGoalIds,
+                clearAvatar = true,
+                email = authService.currentState.email,
+            )
+            feedback.update {
+                it.copy(
+                    isSavingProfile = false,
+                    avatarPreviewPath = null,
+                    statusMessage = "Profile photo removed.",
+                )
+            }
+        }
+    }
+
+    fun saveProfile(
+        displayName: String,
+        selectedGoalIds: List<String>,
+        customIntention: String,
+    ) {
+        viewModelScope.launch {
+            feedback.update { it.copy(isSavingProfile = true, errorMessage = null, statusMessage = null) }
+            try {
+                val cleanName = displayName.trim()
+                val goals = GoalSelectionCodec.encode(selectedGoalIds).let { GoalSelectionCodec.decode(it) }
+                if (cleanName.isNotEmpty()) {
+                    authService.updateDisplayName(cleanName)
+                }
+                saveUserProfileUseCase(
+                    displayName = cleanName,
+                    primaryIntentionId = goals.firstOrNull().orEmpty(),
+                    customIntention = customIntention.trim(),
+                    selectedGoalIds = goals,
+                    email = authService.currentState.email,
+                )
+                feedback.update {
+                    it.copy(
+                        isSavingProfile = false,
+                        statusMessage = "Profile updated.",
+                    )
+                }
+            } catch (e: Exception) {
+                feedback.update {
+                    it.copy(
+                        isSavingProfile = false,
+                        errorMessage = "Could not save changes. Please try again.",
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleGoalHelper(current: List<String>, goal: MainIntention): List<String> =
+        GoalSelectionCodec.toggle(current, goal.id)
+
     fun setThemeMode(themeMode: ThemeMode) {
         viewModelScope.launch {
             preferencesRepository.setThemeMode(themeMode)
+        }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        val current = uiState.value.preferences
+        viewModelScope.launch {
+            preferencesRepository.setNotificationsEnabled(enabled)
+            if (enabled && current.dailyRemindersEnabled && dailyReminderScheduler.hasNotificationPermission()) {
+                dailyReminderScheduler.scheduleDaily(current.reminderHour, current.reminderMinute)
+            } else if (!enabled) {
+                dailyReminderScheduler.cancelDaily()
+            }
+            refreshNotificationStatus()
         }
     }
 
@@ -142,6 +240,32 @@ class SettingsViewModel @Inject constructor(
                 hour = current.reminderHour,
                 minute = current.reminderMinute,
             )
+            if (enabled && current.notificationsEnabled && dailyReminderScheduler.hasNotificationPermission()) {
+                dailyReminderScheduler.scheduleDaily(current.reminderHour, current.reminderMinute)
+            } else {
+                dailyReminderScheduler.cancelDaily()
+            }
+            refreshNotificationStatus()
+        }
+    }
+
+    fun setDailyReminderTime(hour: Int, minute: Int) {
+        val current = uiState.value.preferences
+        viewModelScope.launch {
+            preferencesRepository.setDailyReminders(
+                enabled = current.dailyRemindersEnabled,
+                hour = hour,
+                minute = minute,
+            )
+            if (current.notificationsEnabled && current.dailyRemindersEnabled && dailyReminderScheduler.hasNotificationPermission()) {
+                dailyReminderScheduler.scheduleDaily(hour, minute)
+            }
+            feedback.update {
+                it.copy(
+                    statusMessage = null,
+                    errorMessage = null,
+                )
+            }
         }
     }
 
@@ -165,76 +289,33 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setCloudAutoSyncEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            preferencesRepository.setCloudAutoSyncEnabled(enabled)
-            if (enabled) {
-                cloudSyncManager.scheduleAutoSyncWhenConnected()
-            }
-        }
-    }
-
-    fun backupAndSyncNow() {
-        viewModelScope.launch {
-            accountFeedback.value = AccountFeedbackState(isRunning = true)
-            val result = cloudSyncManager.syncNow()
-            accountFeedback.value = result.fold(
-                onSuccess = { counts ->
-                    AccountFeedbackState(
-                        statusMessage = "Backed up ${counts.uploaded} items · restored ${counts.restored}.",
-                    )
-                },
-                onFailure = { error ->
-                    AccountFeedbackState(
-                        errorMessage = error.message ?: "Cloud sync could not be completed.",
-                    )
-                },
-            )
-        }
-    }
-
     fun signOut() {
         viewModelScope.launch {
-            accountFeedback.value = AccountFeedbackState(isRunning = true)
-            authService.signOut()
-            accountFeedback.value = AccountFeedbackState(
-                statusMessage = "Signed out. Your local data remains safely on this device.",
-            )
+            feedback.update { it.copy(isAccountActionRunning = true, errorMessage = null, statusMessage = null) }
+            cloudSyncManager.signOutCleanly()
+            feedback.update { it.copy(isAccountActionRunning = false) }
         }
     }
 
-    fun deleteAccountAndCloudData() {
+    fun deleteAccount() {
         viewModelScope.launch {
-            accountFeedback.value = AccountFeedbackState(isRunning = true)
-            val cloudDelete = cloudSyncManager.deleteCloudDataForCurrentUser()
-            if (cloudDelete.isFailure) {
-                accountFeedback.value = AccountFeedbackState(
-                    errorMessage = cloudDelete.exceptionOrNull()?.message
-                        ?: "Could not remove cloud backup before deleting account.",
+            feedback.update { it.copy(isAccountActionRunning = true, errorMessage = null, statusMessage = null) }
+            val result = cloudSyncManager.deleteAccountAndAllData()
+            feedback.update {
+                result.fold(
+                    onSuccess = { SettingsFeedback() },
+                    onFailure = { err ->
+                        it.copy(
+                            isAccountActionRunning = false,
+                            errorMessage = err.message ?: "Could not delete your account right now.",
+                        )
+                    },
                 )
-                return@launch
             }
-            val authDelete = authService.deleteCurrentAccount()
-            accountFeedback.value = authDelete.fold(
-                onSuccess = {
-                    AccountFeedbackState(
-                        statusMessage = "Cloud backup and account deleted. Local data remains on this device.",
-                    )
-                },
-                onFailure = { error ->
-                    AccountFeedbackState(
-                        errorMessage = error.message ?: "Cloud backup removed, but account deletion failed.",
-                    )
-                },
-            )
         }
     }
 
     fun clearStatusMessage() {
-        statusMessage.update { null }
-    }
-
-    fun clearAccountMessages() {
-        accountFeedback.update { it.copy(statusMessage = null, errorMessage = null) }
+        feedback.update { it.copy(statusMessage = null, errorMessage = null) }
     }
 }

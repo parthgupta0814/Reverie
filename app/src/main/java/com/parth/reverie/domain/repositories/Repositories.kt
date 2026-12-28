@@ -30,13 +30,23 @@ interface PreferencesRepository {
         userName: String,
         primaryIntentionId: String,
         customIntention: String,
+        selectedGoalIds: List<String> = emptyList(),
+        avatarUrl: String? = null,
+        avatarLocalPath: String? = null,
+        uid: String = "",
     )
     suspend fun updateUserProfileSummary(
         userName: String,
         primaryIntentionId: String,
         customIntention: String,
+        selectedGoalIds: List<String> = emptyList(),
+        avatarUrl: String? = null,
+        avatarLocalPath: String? = null,
     )
+    suspend fun updateAvatar(avatarUrl: String, avatarLocalPath: String) = Unit
     suspend fun setThemeMode(themeMode: ThemeMode)
+    suspend fun setNotificationsEnabled(enabled: Boolean) = Unit
+    suspend fun setNotificationPermissionPrompted(prompted: Boolean) = Unit
     suspend fun setDailyReminders(enabled: Boolean, hour: Int, minute: Int)
     suspend fun setAudioPreferences(ambientEnabled: Boolean, volume: Float)
     suspend fun setBreathingAudioPreferences(
@@ -47,6 +57,9 @@ interface PreferencesRepository {
     )
     suspend fun setCloudSyncMetadata(lastSyncedAtEpochMs: Long, lastSyncError: String)
     suspend fun setCloudAutoSyncEnabled(enabled: Boolean)
+    suspend fun setLastAuthenticatedUid(uid: String) = Unit
+    suspend fun setOnboardingCompleted(completed: Boolean, uid: String = "") = Unit
+    suspend fun clearUserSessionData() = Unit
     suspend fun resetOnboardingForDebug()
 }
 

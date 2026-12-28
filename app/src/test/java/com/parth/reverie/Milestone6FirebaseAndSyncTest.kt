@@ -130,12 +130,8 @@ class Milestone6FirebaseAndSyncTest {
     }
 
     @Test
-    fun authAccountStateLabelsMatchGuestAndSignedInModes() {
-        assertEquals("Guest (Local Only)", AuthAccountState().statusLabel)
-        assertEquals(
-            "Guest (Anonymous)",
-            AuthAccountState(uid = "abc", isAnonymous = true, isAuthenticated = true).statusLabel,
-        )
+    fun authAccountStateLabelsMatchSignedOutAndSignedInModes() {
+        assertEquals("Signed Out", AuthAccountState().statusLabel)
         assertEquals(
             "Signed In",
             AuthAccountState(
@@ -164,12 +160,12 @@ class Milestone6FirebaseAndSyncTest {
         val networkMsg = FirebaseAuthServiceImpl.mapFriendlyAuthError(
             FirebaseNetworkException("no internet"),
         )
-        assertTrue(networkMsg.contains("offline", ignoreCase = true))
+        assertTrue(networkMsg.contains("offline", ignoreCase = true) || networkMsg.contains("connect", ignoreCase = true))
 
         val adminMsg = FirebaseAuthServiceImpl.mapFriendlyAuthError(
             IllegalStateException("ADMIN_ONLY_OPERATION"),
         )
-        assertTrue(adminMsg.contains("Firebase Console", ignoreCase = true))
+        assertTrue(adminMsg.contains("unavailable", ignoreCase = true))
     }
 
     @Test

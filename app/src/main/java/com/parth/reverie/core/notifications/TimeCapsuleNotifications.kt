@@ -32,6 +32,7 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -285,6 +286,29 @@ class TimeCapsuleRescheduleReceiver : BroadcastReceiver() {
             action == Intent.ACTION_TIME_CHANGED
         ) {
             AlarmManagerTimeCapsuleScheduler.enqueueImmediateReconciliation(context)
+            val pending = goAsync()
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                try {
+                    val entry = EntryPointAccessors.fromApplication(
+                        context.applicationContext,
+                        DailyReminderEntryPoint::class.java,
+                    )
+                    val prefs = entry.preferencesRepository().preferences.firstOrNull()
+                    if (prefs != null && prefs.notificationsEnabled && prefs.dailyRemindersEnabled) {
+                        entry.dailyReminderScheduler().scheduleDaily(prefs.reminderHour, prefs.reminderMinute)
+                    } else {
+                        entry.dailyReminderScheduler().cancelDaily()
+                    }
+                    val rituals = entry.ritualRepository().getEnabledRitualsOnce()
+                    rituals.filter { it.reminderEnabled }.forEach { ritual ->
+                        entry.ritualReminderScheduler().scheduleForRitual(ritual)
+                    }
+                } catch (_: Exception) {
+                    // Best effort inside broadcast receiver (e.g., Robolectric test contexts)
+                } finally {
+                    pending.finish()
+                }
+            }
         }
     }
 }

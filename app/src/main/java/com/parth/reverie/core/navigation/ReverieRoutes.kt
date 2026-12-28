@@ -27,6 +27,7 @@ object ReverieRoutes {
 
     const val SETTINGS = "settings"
     const val AUTH = "auth"
+    const val NOTIFICATION_PERMISSION = "notification_permission"
 
     // Milestone 2 Rituals sub-routes (bottom bar hidden)
     const val RITUAL_FOCUS = "ritual_focus/{ritualId}/{sessionIndex}"

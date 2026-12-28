@@ -9,14 +9,19 @@ import com.parth.reverie.core.database.entity.DailyProgressEntity
 import com.parth.reverie.core.database.entity.FutureCapsuleEntity
 import com.parth.reverie.core.database.entity.JournalEntryEntity
 import com.parth.reverie.core.database.entity.RitualEntity
-import com.parth.reverie.core.database.entity.RitualSessionEntity
+import com.parth.reverie.core.database.entity.UserProfileEntity
 import com.parth.reverie.core.database.entity.VisionBoardEntity
 import com.parth.reverie.domain.models.AuthAccountState
 import com.parth.reverie.domain.models.CloudMediaSyncPolicy
 import com.parth.reverie.domain.models.CloudSyncConflictResolver
+import com.parth.reverie.domain.models.GoalSelectionCodec
 import com.parth.reverie.domain.models.ProEntitlement
 import com.parth.reverie.domain.models.SyncConflictResolution
+import com.parth.reverie.domain.models.SyncOperation
+import com.parth.reverie.domain.models.SyncQueueRecord
+import com.parth.reverie.domain.models.ThemeMode
 import com.parth.reverie.domain.models.UserPreferences
+import com.parth.reverie.domain.repositories.PreferencesRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
@@ -30,16 +35,18 @@ data class CloudSyncCounts(
     val uploaded: Int,
     val restored: Int,
     val syncedAtEpochMs: Long,
+    val remoteOnboardingCompleted: Boolean = false,
 )
 
 /**
  * Cloud Firestore synchronization service backed by the named database "reverie-db".
  *
  * Design guarantees:
- * - Room remains the single local source of truth; Firestore provides backup & cross-device sync.
  * - Every document lives strictly under /users/{uid}/... (isolated by Firebase Auth UID).
- * - Vision board media files stay local-only (metadata synced with mediaSyncStatus = "LOCAL_ONLY").
- * - Time Capsule sealed letters are never overwritten once sealed; replies sync as immutable docs.
+ * - Automatically restores profile (name, email, avatar URL, multiple goals, onboarding flag),
+ *   preferences, journal entries, rituals, affirmations, daily progress, vision board metadata,
+ *   and time capsules + immutable replies on sign-in.
+ * - Propagates queued DELETE operations so removed records do not reappear on future syncs.
  * - Pro entitlements are READ-ONLY from /users/{uid}/entitlements/current.
  */
 @Singleton
@@ -51,34 +58,150 @@ class FirestoreSyncService @Inject constructor(
         uid: String,
         accountState: AuthAccountState,
         preferences: UserPreferences,
+        preferencesRepository: PreferencesRepository,
         nowEpochMs: Long,
     ): CloudSyncCounts {
         val userRef = firestore.collection("users").document(uid)
         var uploaded = 0
         var restored = 0
 
-        // 1. User profile & preferences (non-sensitive settings only)
-        val profileDoc = mapOf(
-            "uid" to uid,
-            "displayName" to (preferences.userName.ifBlank { accountState.displayName.orEmpty() }).take(100),
-            "email" to accountState.email?.take(320),
-            "primaryIntention" to preferences.primaryIntentionId.take(64),
-            "customIntention" to preferences.customIntention.take(200),
-            "isAnonymous" to accountState.isAnonymous,
-            "onboardingCompleted" to preferences.onboardingCompleted,
-            "themeMode" to preferences.themeMode.storageValue,
-            "remindersEnabled" to preferences.dailyRemindersEnabled,
-            "audioEnabled" to preferences.audioAmbientEnabled,
-            "breathingMusicEnabled" to preferences.breathingMusicEnabled,
-            "breathingVoiceEnabled" to preferences.breathingVoiceEnabled,
-            "breathingMusicVolume" to preferences.breathingMusicVolume.toDouble(),
-            "breathingVoiceVolume" to preferences.breathingVoiceVolume.toDouble(),
-            "lastSyncedAtEpochMs" to nowEpochMs,
-            "schemaVersion" to ReverieDatabase.DATABASE_VERSION,
-            "updatedAtEpochMs" to nowEpochMs,
-        )
-        userRef.set(profileDoc, SetOptions.merge()).await()
-        uploaded++
+        // 0. Apply queued DELETE operations first so deleted records are not resurrected
+        val queuedDeletes = database.syncQueueDao().getAll()
+            .filter { SyncOperation.fromStorage(it.operation) == SyncOperation.DELETE }
+        val deletedKeys = queuedDeletes.map { it.entityType to it.entityId }.toSet()
+        queuedDeletes.forEach { item ->
+            val collectionName = when (item.entityType) {
+                SyncQueueRecord.TYPE_JOURNAL -> "journalEntries"
+                SyncQueueRecord.TYPE_RITUAL -> "rituals"
+                SyncQueueRecord.TYPE_AFFIRMATION -> "affirmations"
+                SyncQueueRecord.TYPE_VISION_BOARD -> "visionBoards"
+                SyncQueueRecord.TYPE_TIME_CAPSULE -> "timeCapsules"
+                else -> null
+            }
+            if (collectionName != null) {
+                runCatching {
+                    val docRef = userRef.collection(collectionName).document(item.entityId)
+                    if (collectionName == "timeCapsules") {
+                        docRef.collection("replies").get().await().documents.forEach {
+                            it.reference.delete().await()
+                        }
+                    }
+                    docRef.delete().await()
+                }
+            }
+        }
+
+        // 1. User profile & preferences (bidirectional merge by updatedAtEpochMs)
+        val localProfile = database.userProfileDao().getProfile()
+        val remoteProfileSnap = userRef.get().await()
+        val remoteProfileUpdated = remoteProfileSnap.getLong("updatedAtEpochMs") ?: -1L
+        val localProfileUpdated = localProfile?.updatedAtEpochMs ?: 0L
+        val remoteOnboardingDone = remoteProfileSnap.getBoolean("onboardingCompleted") == true
+
+        val shouldRestoreProfile = remoteProfileSnap.exists() &&
+            (localProfile == null || remoteProfileUpdated > localProfileUpdated)
+
+        var effectivePrefs = preferences
+        if (shouldRestoreProfile) {
+            val remoteName = remoteProfileSnap.getString("displayName").orEmpty()
+                .ifBlank { accountState.displayName.orEmpty() }
+            val remotePrimary = remoteProfileSnap.getString("primaryIntention").orEmpty()
+            val remoteGoalsCsv = remoteProfileSnap.getString("selectedGoalsCsv").orEmpty()
+            val remoteGoals = GoalSelectionCodec.decode(remoteGoalsCsv, remotePrimary)
+            val remoteCustom = remoteProfileSnap.getString("customIntention").orEmpty()
+            val remotePhotoUrl = remoteProfileSnap.getString("photoUrl").orEmpty()
+            val remoteTheme = ThemeMode.fromStorageValue(remoteProfileSnap.getString("themeMode"))
+            val remoteNotifEnabled = remoteProfileSnap.getBoolean("notificationsEnabled") ?: preferences.notificationsEnabled
+            val remoteRemindersEnabled = remoteProfileSnap.getBoolean("remindersEnabled") ?: preferences.dailyRemindersEnabled
+            val remoteHour = (remoteProfileSnap.getLong("reminderHour") ?: preferences.reminderHour.toLong()).toInt().coerceIn(0, 23)
+            val remoteMinute = (remoteProfileSnap.getLong("reminderMinute") ?: preferences.reminderMinute.toLong()).toInt().coerceIn(0, 59)
+            val remoteAudioEnabled = remoteProfileSnap.getBoolean("audioEnabled") ?: preferences.audioAmbientEnabled
+            val remoteAudioVol = (remoteProfileSnap.getDouble("audioVolume") ?: preferences.audioVolume.toDouble()).toFloat().coerceIn(0f, 1f)
+            val remoteBreathMusic = remoteProfileSnap.getBoolean("breathingMusicEnabled") ?: preferences.breathingMusicEnabled
+            val remoteBreathVoice = remoteProfileSnap.getBoolean("breathingVoiceEnabled") ?: preferences.breathingVoiceEnabled
+            val remoteBreathMusicVol = (remoteProfileSnap.getDouble("breathingMusicVolume") ?: preferences.breathingMusicVolume.toDouble()).toFloat().coerceIn(0f, 1f)
+            val remoteBreathVoiceVol = (remoteProfileSnap.getDouble("breathingVoiceVolume") ?: preferences.breathingVoiceVolume.toDouble()).toFloat().coerceIn(0f, 1f)
+
+            database.userProfileDao().upsertProfile(
+                UserProfileEntity(
+                    id = UserProfileEntity.DEFAULT_PROFILE_ID,
+                    displayName = remoteName,
+                    primaryIntention = remoteGoals.firstOrNull().orEmpty(),
+                    selectedGoalsCsv = GoalSelectionCodec.encode(remoteGoals),
+                    customIntention = remoteCustom.ifBlank { null },
+                    avatarUrl = remotePhotoUrl.ifBlank { null },
+                    avatarLocalPath = localProfile?.avatarLocalPath,
+                    email = accountState.email,
+                    createdAtEpochMs = localProfile?.createdAtEpochMs ?: nowEpochMs,
+                    updatedAtEpochMs = remoteProfileUpdated.coerceAtLeast(nowEpochMs),
+                ),
+            )
+            if (remoteOnboardingDone) {
+                preferencesRepository.saveOnboardingResult(
+                    userName = remoteName,
+                    primaryIntentionId = remoteGoals.firstOrNull().orEmpty(),
+                    customIntention = remoteCustom,
+                    selectedGoalIds = remoteGoals,
+                    avatarUrl = remotePhotoUrl,
+                    avatarLocalPath = localProfile?.avatarLocalPath.orEmpty(),
+                    uid = uid,
+                )
+            } else {
+                preferencesRepository.updateUserProfileSummary(
+                    userName = remoteName,
+                    primaryIntentionId = remoteGoals.firstOrNull().orEmpty(),
+                    customIntention = remoteCustom,
+                    selectedGoalIds = remoteGoals,
+                    avatarUrl = remotePhotoUrl,
+                    avatarLocalPath = localProfile?.avatarLocalPath.orEmpty(),
+                )
+            }
+            preferencesRepository.setThemeMode(remoteTheme)
+            preferencesRepository.setNotificationsEnabled(remoteNotifEnabled)
+            preferencesRepository.setDailyReminders(remoteRemindersEnabled, remoteHour, remoteMinute)
+            preferencesRepository.setAudioPreferences(remoteAudioEnabled, remoteAudioVol)
+            preferencesRepository.setBreathingAudioPreferences(
+                remoteBreathMusic,
+                remoteBreathVoice,
+                remoteBreathMusicVol,
+                remoteBreathVoiceVol,
+            )
+            effectivePrefs = preferencesRepository.preferences.first()
+            restored++
+        } else {
+            val goals = localProfile?.let {
+                GoalSelectionCodec.decode(it.selectedGoalsCsv, it.primaryIntention)
+            } ?: effectivePrefs.effectiveGoalIds
+            val photoUrl = (localProfile?.avatarUrl ?: effectivePrefs.avatarUrl).take(80_000)
+            val profileDoc = mapOf(
+                "uid" to uid,
+                "displayName" to (localProfile?.displayName?.ifBlank { effectivePrefs.userName }
+                    ?: effectivePrefs.userName.ifBlank { accountState.displayName.orEmpty() }).take(100),
+                "email" to accountState.email?.take(320),
+                "photoUrl" to photoUrl.ifBlank { null },
+                "primaryIntention" to goals.firstOrNull().orEmpty().take(64),
+                "selectedGoalsCsv" to GoalSelectionCodec.encode(goals).take(500),
+                "customIntention" to (localProfile?.customIntention ?: effectivePrefs.customIntention).take(200),
+                "isAnonymous" to false,
+                "onboardingCompleted" to (effectivePrefs.onboardingCompleted || remoteOnboardingDone),
+                "themeMode" to effectivePrefs.themeMode.storageValue,
+                "notificationsEnabled" to effectivePrefs.notificationsEnabled,
+                "remindersEnabled" to effectivePrefs.dailyRemindersEnabled,
+                "reminderHour" to effectivePrefs.reminderHour.coerceIn(0, 23),
+                "reminderMinute" to effectivePrefs.reminderMinute.coerceIn(0, 59),
+                "audioEnabled" to effectivePrefs.audioAmbientEnabled,
+                "audioVolume" to effectivePrefs.audioVolume.toDouble().coerceIn(0.0, 1.0),
+                "breathingMusicEnabled" to effectivePrefs.breathingMusicEnabled,
+                "breathingVoiceEnabled" to effectivePrefs.breathingVoiceEnabled,
+                "breathingMusicVolume" to effectivePrefs.breathingMusicVolume.toDouble().coerceIn(0.0, 1.0),
+                "breathingVoiceVolume" to effectivePrefs.breathingVoiceVolume.toDouble().coerceIn(0.0, 1.0),
+                "lastSyncedAtEpochMs" to nowEpochMs,
+                "schemaVersion" to ReverieDatabase.DATABASE_VERSION,
+                "updatedAtEpochMs" to localProfileUpdated.coerceAtLeast(nowEpochMs),
+            )
+            userRef.set(profileDoc, SetOptions.merge()).await()
+            uploaded++
+        }
 
         // 2. Journal entries (published + drafts) with timestamp conflict resolution
         val localJournal = database.journalEntryDao().observeAll().first() +
@@ -88,6 +211,7 @@ class FirestoreSyncService @Inject constructor(
 
         localJournal.forEach { entry ->
             val docId = entry.id.toString()
+            if ((SyncQueueRecord.TYPE_JOURNAL to docId) in deletedKeys) return@forEach
             val remote = remoteJournalMap[docId]
             val remoteUpdated = remote?.getLong("updatedAtEpochMs") ?: -1L
             val remoteVersion = (remote?.getLong("version") ?: 0L).toInt()
@@ -123,6 +247,7 @@ class FirestoreSyncService @Inject constructor(
         }
         val localJournalIds = localJournal.map { it.id.toString() }.toSet()
         remoteJournalSnap.documents.forEach { doc ->
+            if ((SyncQueueRecord.TYPE_JOURNAL to doc.id) in deletedKeys) return@forEach
             val id = doc.getLong("id") ?: return@forEach
             val remoteUpdated = doc.getLong("updatedAtEpochMs") ?: 0L
             val localExisting = localJournal.firstOrNull { it.id == id }
@@ -151,42 +276,51 @@ class FirestoreSyncService @Inject constructor(
             }
         }
 
-        // 3. Rituals & History
+        // 3. Rituals
         val localRituals = database.ritualDao().observeAll().first()
-        localRituals.forEach { ritual ->
-            userRef.collection("rituals").document(ritual.id.toString()).set(
-                mapOf(
-                    "id" to ritual.id,
-                    "title" to ritual.title.take(200),
-                    "description" to ritual.description.take(1_000),
-                    "ritualType" to ritual.ritualType.take(64),
-                    "promptText" to ritual.promptText.take(2_000),
-                    "affirmationText" to ritual.affirmationText.take(2_000),
-                    "scheduledTimeOfDay" to ritual.scheduledTimeOfDay.take(32),
-                    "durationMinutes" to ritual.durationMinutes.coerceIn(0, 480),
-                    "isEnabled" to ritual.isEnabled,
-                    "repetitionsPerSession" to ritual.repetitionsPerSession.coerceIn(0, 1000),
-                    "sessionsPerDay" to ritual.sessionsPerDay.coerceIn(0, 24),
-                    "sessionNamesCsv" to ritual.sessionNamesCsv.take(1_000),
-                    "sessionRepetitionsCsv" to ritual.sessionRepetitionsCsv.take(200),
-                    "scheduleDaysMask" to ritual.scheduleDaysMask.coerceIn(0, 127),
-                    "reminderEnabled" to ritual.reminderEnabled,
-                    "reminderTimesCsv" to ritual.reminderTimesCsv.take(200),
-                    "startDateIso" to ritual.startDateIso.take(20),
-                    "endDateIso" to ritual.endDateIso?.take(20),
-                    "updatedAtEpochMs" to nowEpochMs,
-                    "version" to 1,
-                ),
-                SetOptions.merge(),
-            ).await()
-            uploaded++
-        }
-
         val remoteRituals = userRef.collection("rituals").get().await()
+        val remoteRitualMap = remoteRituals.documents.associateBy { it.id }
+        localRituals.forEach { ritual ->
+            val docId = ritual.id.toString()
+            if ((SyncQueueRecord.TYPE_RITUAL to docId) in deletedKeys) return@forEach
+            val remote = remoteRitualMap[docId]
+            val remoteUpdated = remote?.getLong("updatedAtEpochMs") ?: -1L
+            if (remote == null || ritual.updatedAtEpochMs >= remoteUpdated) {
+                userRef.collection("rituals").document(docId).set(
+                    mapOf(
+                        "id" to ritual.id,
+                        "title" to ritual.title.take(200),
+                        "description" to ritual.description.take(1_000),
+                        "ritualType" to ritual.ritualType.take(64),
+                        "promptText" to ritual.promptText.take(2_000),
+                        "affirmationText" to ritual.affirmationText.take(2_000),
+                        "scheduledTimeOfDay" to ritual.scheduledTimeOfDay.take(32),
+                        "durationMinutes" to ritual.durationMinutes.coerceIn(0, 480),
+                        "isEnabled" to ritual.isEnabled,
+                        "repetitionsPerSession" to ritual.repetitionsPerSession.coerceIn(0, 1000),
+                        "sessionsPerDay" to ritual.sessionsPerDay.coerceIn(0, 24),
+                        "sessionNamesCsv" to ritual.sessionNamesCsv.take(1_000),
+                        "sessionRepetitionsCsv" to ritual.sessionRepetitionsCsv.take(200),
+                        "scheduleDaysMask" to ritual.scheduleDaysMask.coerceIn(0, 127),
+                        "reminderEnabled" to ritual.reminderEnabled,
+                        "reminderTimesCsv" to ritual.reminderTimesCsv.take(200),
+                        "startDateIso" to ritual.startDateIso.take(20),
+                        "endDateIso" to ritual.endDateIso?.take(20),
+                        "updatedAtEpochMs" to ritual.updatedAtEpochMs.coerceAtLeast(nowEpochMs),
+                        "version" to 1,
+                    ),
+                    SetOptions.merge(),
+                ).await()
+                uploaded++
+            }
+        }
         val localRitualIds = localRituals.map { it.id }.toSet()
         remoteRituals.documents.forEach { doc ->
+            if ((SyncQueueRecord.TYPE_RITUAL to doc.id) in deletedKeys) return@forEach
             val id = doc.getLong("id") ?: return@forEach
-            if (id !in localRitualIds) {
+            val remoteUpdated = doc.getLong("updatedAtEpochMs") ?: nowEpochMs
+            val localExisting = localRituals.firstOrNull { it.id == id }
+            if (id !in localRitualIds || (localExisting != null && remoteUpdated > localExisting.updatedAtEpochMs)) {
                 database.ritualDao().upsert(
                     RitualEntity(
                         id = id,
@@ -208,7 +342,7 @@ class FirestoreSyncService @Inject constructor(
                         startDateIso = doc.getString("startDateIso").orEmpty(),
                         endDateIso = doc.getString("endDateIso"),
                         createdAtEpochMs = doc.getLong("createdAtEpochMs") ?: nowEpochMs,
-                        updatedAtEpochMs = doc.getLong("updatedAtEpochMs") ?: nowEpochMs,
+                        updatedAtEpochMs = remoteUpdated,
                     ),
                 )
                 restored++
@@ -219,7 +353,9 @@ class FirestoreSyncService @Inject constructor(
         val localAffirmations = database.affirmationDao().observeAll().first()
             .filter { it.isCustom || it.isFavorite }
         localAffirmations.forEach { aff ->
-            userRef.collection("affirmations").document(aff.id.toString()).set(
+            val docId = aff.id.toString()
+            if ((SyncQueueRecord.TYPE_AFFIRMATION to docId) in deletedKeys) return@forEach
+            userRef.collection("affirmations").document(docId).set(
                 mapOf(
                     "id" to aff.id,
                     "text" to aff.text.take(1_000),
@@ -234,10 +370,10 @@ class FirestoreSyncService @Inject constructor(
             ).await()
             uploaded++
         }
-
         val remoteAffirmations = userRef.collection("affirmations").get().await()
         val localAffIds = database.affirmationDao().observeAll().first().map { it.id }.toSet()
         remoteAffirmations.documents.forEach { doc ->
+            if ((SyncQueueRecord.TYPE_AFFIRMATION to doc.id) in deletedKeys) return@forEach
             val id = doc.getLong("id") ?: return@forEach
             if (id !in localAffIds) {
                 database.affirmationDao().upsert(
@@ -290,9 +426,12 @@ class FirestoreSyncService @Inject constructor(
             }
         }
 
-        // 6. Vision Boards metadata ONLY (large local media stays on device safely!)
+        // 6. Vision Boards metadata
         val localBoards = database.visionBoardDao().observeAll().first()
+        val remoteBoards = userRef.collection("visionBoards").get().await()
         localBoards.forEach { board ->
+            val docId = board.id.toString()
+            if ((SyncQueueRecord.TYPE_VISION_BOARD to docId) in deletedKeys) return@forEach
             val slides = database.visionSlideDao().observeByBoard(board.id).first()
             val hasLocalMedia = slides.any { !it.imagePath.isNullOrBlank() }
             val slidesMeta = JSONArray()
@@ -307,7 +446,7 @@ class FirestoreSyncService @Inject constructor(
                         .put("hasLocalImage", !s.imagePath.isNullOrBlank()),
                 )
             }
-            userRef.collection("visionBoards").document(board.id.toString()).set(
+            userRef.collection("visionBoards").document(docId).set(
                 mapOf(
                     "id" to board.id,
                     "title" to board.title.take(200),
@@ -327,6 +466,27 @@ class FirestoreSyncService @Inject constructor(
             ).await()
             uploaded++
         }
+        val localBoardIds = localBoards.map { it.id }.toSet()
+        remoteBoards.documents.forEach { doc ->
+            if ((SyncQueueRecord.TYPE_VISION_BOARD to doc.id) in deletedKeys) return@forEach
+            val id = doc.getLong("id") ?: return@forEach
+            if (id !in localBoardIds) {
+                database.visionBoardDao().upsert(
+                    VisionBoardEntity(
+                        id = id,
+                        title = doc.getString("title").orEmpty(),
+                        description = doc.getString("description").orEmpty(),
+                        slideDurationSeconds = (doc.getLong("slideDurationSeconds") ?: 8L).toInt(),
+                        backgroundMusicTitle = doc.getString("backgroundMusicTitle").orEmpty(),
+                        backgroundMusicEnabled = doc.getBoolean("backgroundMusicEnabled") ?: false,
+                        repeatEnabled = doc.getBoolean("repeatEnabled") ?: false,
+                        createdAtEpochMs = doc.getLong("createdAtEpochMs") ?: nowEpochMs,
+                        updatedAtEpochMs = doc.getLong("updatedAtEpochMs") ?: nowEpochMs,
+                    ),
+                )
+                restored++
+            }
+        }
 
         // 7. Time Capsules & Immutable Replies
         val localCapsules = database.futureCapsuleDao().getAllSnapshot()
@@ -334,7 +494,9 @@ class FirestoreSyncService @Inject constructor(
         val remoteCapsuleMap = remoteCapsulesSnap.documents.associateBy { it.getLong("id") }
 
         localCapsules.forEach { capsule ->
-            val docRef = userRef.collection("timeCapsules").document(capsule.id.toString())
+            val docId = capsule.id.toString()
+            if ((SyncQueueRecord.TYPE_TIME_CAPSULE to docId) in deletedKeys) return@forEach
+            val docRef = userRef.collection("timeCapsules").document(docId)
             val remoteDoc = remoteCapsuleMap[capsule.id]
             val remoteStatus = remoteDoc?.getString("status")
             if (remoteDoc == null || (remoteStatus == "DRAFT" && capsule.status in listOf("DRAFT", "SEALED"))) {
@@ -360,7 +522,6 @@ class FirestoreSyncService @Inject constructor(
                 ).await()
                 uploaded++
             } else if (remoteStatus != "OPENED" && capsule.status != "DRAFT") {
-                // Only advance non-immutable lifecycle fields on already-sealed capsules
                 docRef.set(
                     mapOf(
                         "status" to capsule.status,
@@ -371,7 +532,6 @@ class FirestoreSyncService @Inject constructor(
                 ).await()
             }
 
-            // Replies are strictly immutable once created — skip IDs already stored remotely
             val remoteReplyIds = docRef.collection("replies").get().await()
                 .documents.mapTo(mutableSetOf()) { it.id }
             val replies = database.capsuleReplyDao().observeByCapsule(capsule.id).first()
@@ -393,6 +553,7 @@ class FirestoreSyncService @Inject constructor(
 
         val localCapsuleIds = localCapsules.map { it.id }.toSet()
         remoteCapsulesSnap.documents.forEach { doc ->
+            if ((SyncQueueRecord.TYPE_TIME_CAPSULE to doc.id) in deletedKeys) return@forEach
             val id = doc.getLong("id") ?: return@forEach
             if (id !in localCapsuleIds) {
                 database.futureCapsuleDao().upsert(
@@ -429,20 +590,16 @@ class FirestoreSyncService @Inject constructor(
             }
         }
 
-        // Clear processed queue items after successful full sync
         database.syncQueueDao().clearAll()
 
         return CloudSyncCounts(
             uploaded = uploaded,
             restored = restored,
             syncedAtEpochMs = nowEpochMs,
+            remoteOnboardingCompleted = remoteOnboardingDone,
         )
     }
 
-    /**
-     * Strictly read-only fetch of server-managed Pro entitlement state.
-     * Clients can NEVER create or modify entitlement documents.
-     */
     suspend fun fetchProEntitlement(uid: String): ProEntitlement = runCatching {
         val snap = firestore.collection("users").document(uid)
             .collection("entitlements").document("current")
@@ -464,9 +621,6 @@ class FirestoreSyncService @Inject constructor(
         }
     }.getOrDefault(ProEntitlement(isPro = false, tier = "FREE", source = "SERVER"))
 
-    /**
-     * Deletes all user-owned Firestore documents prior to Firebase Auth account deletion.
-     */
     suspend fun deleteAllUserCloudData(uid: String) {
         val userRef = firestore.collection("users").document(uid)
         val collections = listOf(

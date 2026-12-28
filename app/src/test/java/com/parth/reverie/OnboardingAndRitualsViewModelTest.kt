@@ -134,7 +134,7 @@ class OnboardingAndRitualsViewModelTest {
 
         val state = vm.uiState.first { !it.isLoading }
         assertEquals("Good morning, Aria.", state.greeting)
-        assertEquals("Wellbeing", state.intentionText)
+        assertEquals("Health & Wellbeing", state.intentionText)
         assertEquals(0, state.totalRitualsCount)
         assertEquals(0f, state.progressFraction)
     }
@@ -162,12 +162,21 @@ class OnboardingAndRitualsViewModelTest {
             userName: String,
             primaryIntentionId: String,
             customIntention: String,
+            selectedGoalIds: List<String>,
+            avatarUrl: String?,
+            avatarLocalPath: String?,
+            uid: String,
         ) {
+            val goals = if (selectedGoalIds.isNotEmpty()) selectedGoalIds else listOfNotNull(primaryIntentionId.takeIf { it.isNotBlank() })
             flow.value = flow.value.copy(
                 onboardingCompleted = true,
+                onboardingCompletedForUid = uid,
                 userName = userName,
-                primaryIntentionId = primaryIntentionId,
+                primaryIntentionId = goals.firstOrNull().orEmpty(),
+                selectedGoalIds = goals,
                 customIntention = customIntention,
+                avatarUrl = avatarUrl ?: flow.value.avatarUrl,
+                avatarLocalPath = avatarLocalPath ?: flow.value.avatarLocalPath,
             )
         }
 
@@ -175,11 +184,18 @@ class OnboardingAndRitualsViewModelTest {
             userName: String,
             primaryIntentionId: String,
             customIntention: String,
+            selectedGoalIds: List<String>,
+            avatarUrl: String?,
+            avatarLocalPath: String?,
         ) {
+            val goals = if (selectedGoalIds.isNotEmpty()) selectedGoalIds else listOfNotNull(primaryIntentionId.takeIf { it.isNotBlank() })
             flow.value = flow.value.copy(
                 userName = userName,
-                primaryIntentionId = primaryIntentionId,
+                primaryIntentionId = goals.firstOrNull().orEmpty(),
+                selectedGoalIds = goals,
                 customIntention = customIntention,
+                avatarUrl = avatarUrl ?: flow.value.avatarUrl,
+                avatarLocalPath = avatarLocalPath ?: flow.value.avatarLocalPath,
             )
         }
 

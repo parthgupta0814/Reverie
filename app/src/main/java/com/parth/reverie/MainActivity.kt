@@ -58,7 +58,10 @@ class MainActivity : ComponentActivity() {
                 when (val state = uiState) {
                     MainUiState.Loading -> LoadingState()
                     is MainUiState.Ready -> ReverieApp(
+                        isAuthenticated = state.isAuthenticated,
                         onboardingCompleted = state.onboardingCompleted,
+                        notificationPermissionPrompted = state.notificationPermissionPrompted,
+                        onNotificationPermissionResult = mainViewModel::enableNotificationsIfGranted,
                     )
                 }
             }

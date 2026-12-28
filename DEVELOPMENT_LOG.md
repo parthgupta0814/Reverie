@@ -383,3 +383,45 @@
 - Enable **Anonymous** and **Email/Password** in Firebase Console (`Authentication > Sign-in method`) to run live end-to-end Auth, guest linking, and Firestore sync checks on device.
 - Review deployed `firestore.rules` before any production launch.
 - Milestone 7 has NOT been started. Future final release APK must be unsigned at `app/build/outputs/apk/release/app-release-unsigned.apk`.
+
+---
+
+## Authentication, Profile, Auto-Sync & Settings UX Refinement
+
+**Date:** 2026-12-28  
+**Status:** Complete — Debug & Unsigned Release APK Verified, Pushed & Uploaded
+
+### 1. Mandatory First-Launch Auth & Google Sign-In
+- Refactored `MainViewModel`, `MainActivity`, and `ReverieNavHost` to enforce: `App Launch → Auth → Onboarding (if new) → Notification Permission (API 33+, once) → Main App`.
+- Rebuilt `AuthScreen` & `AuthViewModel` with Reverie branding, welcoming headline (*"A quieter space to become who you want to be."*), **Continue with Google** (Android Credential Manager + `google.com`), Email sign-up/sign-in, password reset, and readable in-app Privacy Policy / Terms of Service dialogs.
+- Completely removed Guest Mode (`Guest (Local Only)`) and automatically clear any stale anonymous session.
+- Added `NotificationPermissionScreen` (`NotificationPermissionRoute`) shown once after onboarding on Android 13+; respects denial and allows enabling later in Settings.
+
+### 2. Firebase Verification & Rules Update
+- Confirmed live on `smurfy-computer-df38q`: **`google.com` Google Sign-In enabled** (Web OAuth client `238364308214-6bvbc987tls8pcn9rabk5nk8vp237qhh.apps.googleusercontent.com`) and **Email/Password enabled**.
+- Confirmed `gs://smurfy-computer-df38q.firebasestorage.app` returns `404` (not yet provisioned on Starter Tier). Implemented real `FirebaseStorage` upload in `ProfileAvatarManager` with automatic compact compressed JPEG Firestore `photoUrl` fallback (`data:image/jpeg;base64,...`, `<= 78 KB`) so cross-device avatar restore works immediately.
+- Updated and deployed [`firestore.rules`](firestore.rules) to `cloud.firestore/reverie-db` (`projects/smurfy-computer-df38q/rulesets/15c4f78a-2244-4560-a14a-7f853fc8df8b`). Added [`storage.rules`](storage.rules) ready for future Storage activation.
+
+### 3. Profile Improvements & Room v7
+- Added `ProfileAvatar` composable and `ProfileAvatarManager` (gallery picker, square EXIF crop, preview dialog, change/remove, Storage upload + Firestore fallback).
+- Expanded `MainIntention` to 11 selectable goals (preserving legacy IDs `study_career`, `wellbeing`, `relationships`, `financial_goals`, `personal_growth`, `other`) with `GoalSelectionCodec` and shared `GoalsMultiSelectGrid` used in both Onboarding and Settings.
+- Bumped `ReverieDatabase` to **v7** with `MIGRATION_6_7` (adds `selectedGoalsCsv`, `avatarUrl`, `avatarLocalPath`, `email` and safely backfills legacy single goals; exported `7.json`).
+
+### 4. Automatic Sync, Settings Redesign & Daily Reminders
+- Extended `SyncBoundary` (`notifyDataChanged()`, `enqueueDeletion()`) and wired it across Profile, Preferences, Journal, Rituals, Affirmations, Daily Progress, Vision Boards, and Time Capsules repositories.
+- Upgraded `CloudSyncManager` & `FirestoreSyncService` for debounced auto-sync on writes, queued deletion propagation, bidirectional profile/goal/avatar/onboarding restoration on login, `WorkManager` offline retry, and strict local data + alarm clearing on sign-out / delete account.
+- Redesigned `SettingsScreen` & `SettingsViewModel` with a clean **Account** card (avatar, name, email, **Manage Profile & Goals**, **Sign Out**, **Delete Account**), removing all Guest, FREE badge, Last synced, Backup & Sync Now, and technical descriptions.
+- Created `DailyReminderScheduler` & `DailyReminderReceiver` (`AlarmManager` with exact-alarm fallback and reboot/update/timezone reschedule in `TimeCapsuleRescheduleReceiver`).
+- Removed the Reminders card from `RitualsScreen` and removed `"Preferred time: 8:00 AM · scheduling arrives later"`. Added dedicated **Notifications & Reminders** section in Settings with master toggle, blocked-permission `"Open App Settings"` CTA, Daily Reminder toggle + Material 3 `TimePicker`, and **Ritual Reminders** navigation row.
+
+### 5. Build, Test, Lint & Unsigned Release APK Verification
+- **Fixes during build:** Added missing `VisionBoardEntity` import in `FirestoreSyncService.kt`; broke Hilt dependency cycle (`CloudSyncManager` ↔ `PreferencesRepositoryImpl`) with `dagger.Lazy<PreferencesRepository>`; updated `"Study & Career"` → `"Career Success"` in `CoreDomainAndNavigationTest.kt`.
+- **R8 / ProGuard:** Enabled `isMinifyEnabled = true` and `isShrinkResources = true` for `release` with keep rules in `app/proguard-rules.pro` (no signing config).
+- **`gradle assembleDebug --no-daemon`:** PASS.
+- **`gradle testDebugUnitTest --no-daemon`:** **77/77 PASSED** (`0` failures, `0` errors, `0` skipped), including `AuthProfileAndRemindersRefinementTest` (6/6).
+- **`gradle lintDebug --no-daemon` & `lintVitalRelease`:** PASS (`0` errors, `78` warnings).
+- **`gradle assembleRelease --no-daemon`:** PASS — `app/build/outputs/apk/release/app-release-unsigned.apk`
+  - Package: `com.parth.reverie` (`versionCode = 2`, `versionName = "0.6.1"`)
+  - Size: **`3,597,583 bytes`**
+  - SHA-256: `4401550a2c4829a9582a75f05f4a3b362c5365e11645e1df6ac83a6409c9f8fc`
+  - `unzip -tq`: clean; `apksigner verify`: `DOES NOT VERIFY / Missing META-INF/MANIFEST.MF`; zero signing certs in `META-INF/` (genuinely unsigned).

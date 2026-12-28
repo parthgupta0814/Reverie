@@ -32,7 +32,6 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.NightsStay
-import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Style
@@ -76,7 +75,6 @@ fun RitualsRoute(
     onOpenAffirmations: () -> Unit,
     onOpenBreathingTimer: () -> Unit,
     onOpenAudioPlayer: () -> Unit,
-    onOpenReminders: () -> Unit,
     viewModel: RitualsViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -93,7 +91,6 @@ fun RitualsRoute(
             onOpenAffirmations = onOpenAffirmations,
             onOpenBreathingTimer = onOpenBreathingTimer,
             onOpenAudioPlayer = onOpenAudioPlayer,
-            onOpenReminders = onOpenReminders,
         )
     }
 }
@@ -108,7 +105,6 @@ fun RitualsScreen(
     onOpenAffirmations: () -> Unit = {},
     onOpenBreathingTimer: () -> Unit = {},
     onOpenAudioPlayer: () -> Unit = {},
-    onOpenReminders: () -> Unit = {},
 ) {
     val extended = ReverieThemeDefaults.colors
 
@@ -481,70 +477,40 @@ fun RitualsScreen(
 
             Spacer(modifier = Modifier.height(ReverieSpacing.sm))
 
-            // Reminders & Manage Rituals row
-            Row(
+            // Manage & History row (Reminders moved to Settings)
+            val firstRitualId = uiState.allRituals.firstOrNull()?.id
+            AppCard(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ReverieSpacing.sm),
+                onClick = {
+                    if (firstRitualId != null) {
+                        onOpenRitualHistory(firstRitualId)
+                    } else {
+                        onOpenRitualBuilder(null)
+                    }
+                },
+                containerColor = extended.secondaryBackground,
+                shape = RoundedCornerShape(16.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                elevation = 0.dp,
             ) {
-                AppCard(
-                    modifier = Modifier.weight(1f),
-                    onClick = onOpenReminders,
-                    containerColor = extended.secondaryBackground,
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    elevation = 0.dp,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.NotificationsNone,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Reminders",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                        )
-                    }
-                }
-
-                val firstRitualId = uiState.allRituals.firstOrNull()?.id
-                AppCard(
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        if (firstRitualId != null) {
-                            onOpenRitualHistory(firstRitualId)
-                        } else {
-                            onOpenRitualBuilder(null)
-                        }
-                    },
-                    containerColor = extended.secondaryBackground,
-                    shape = RoundedCornerShape(16.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
-                    elevation = 0.dp,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "History & Manage",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    Text(
+                        text = "History & Manage Rituals",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        imageVector = Icons.Outlined.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
             }
         }

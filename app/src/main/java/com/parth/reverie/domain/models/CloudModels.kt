@@ -41,8 +41,7 @@ data class AuthAccountState(
     val statusLabel: String
         get() = when {
             isSignedInAccount -> "Signed In"
-            isAuthenticated && isAnonymous -> "Guest (Anonymous)"
-            else -> "Guest (Local Only)"
+            else -> "Signed Out"
         }
 }
 

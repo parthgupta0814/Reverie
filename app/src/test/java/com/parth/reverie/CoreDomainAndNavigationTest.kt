@@ -65,7 +65,7 @@ class CoreDomainAndNavigationTest {
             primaryIntention = MainIntention.STUDY_CAREER.id,
             customIntention = "   ",
         )
-        assertEquals("Study & Career", presetProfile.resolvedIntentionLabel)
+        assertEquals("Career Success", presetProfile.resolvedIntentionLabel)
     }
 
     @Test

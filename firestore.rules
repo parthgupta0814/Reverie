@@ -73,9 +73,10 @@ service cloud.firestore {
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'isAnonymous', 'onboardingCompleted', 'themeMode', 'schemaVersion', 'updatedAtEpochMs'])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'email', 'primaryIntention', 'customIntention',
+          'uid', 'displayName', 'email', 'photoUrl', 'primaryIntention', 'selectedGoalsCsv', 'customIntention',
           'isAnonymous', 'onboardingCompleted', 'themeMode',
-          'remindersEnabled', 'audioEnabled',
+          'notificationsEnabled', 'remindersEnabled', 'reminderHour', 'reminderMinute',
+          'audioEnabled', 'audioVolume',
           'breathingMusicEnabled', 'breathingVoiceEnabled',
           'breathingMusicVolume', 'breathingVoiceVolume',
           'lastSyncedAtEpochMs', 'schemaVersion', 'updatedAtEpochMs'
@@ -88,10 +89,16 @@ service cloud.firestore {
         && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0
         && isOptionalString(data, 'displayName', 100)
         && (!('email' in data) || data.email == null || isValidEmail(data.email))
+        && isOptionalString(data, 'photoUrl', 80000)
         && isOptionalString(data, 'primaryIntention', 64)
+        && isOptionalString(data, 'selectedGoalsCsv', 500)
         && isOptionalString(data, 'customIntention', 200)
+        && isOptionalBool(data, 'notificationsEnabled')
         && isOptionalBool(data, 'remindersEnabled')
+        && isOptionalIntBounded(data, 'reminderHour', 0, 23)
+        && isOptionalIntBounded(data, 'reminderMinute', 0, 59)
         && isOptionalBool(data, 'audioEnabled')
+        && isOptionalNumber(data, 'audioVolume', 0, 1)
         && isOptionalBool(data, 'breathingMusicEnabled')
         && isOptionalBool(data, 'breathingVoiceEnabled')
         && isOptionalNumber(data, 'breathingMusicVolume', 0, 1)
