@@ -18,6 +18,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -61,18 +62,16 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Native Android MediaCodec + MediaMuxer Mind Movie exporter.
+ * Optimized native Android MediaCodec + MediaMuxer Mind Movie exporter.
  *
- * Produces real, playable H.264/AAC MP4 video files saved directly to Movies/Reverie via
- * MediaStore (API 29+) with zero storage permissions required on modern Android.
- *
- * Memory & reliability guarantees:
- * - Decodes at most 2 slide bitmaps simultaneously (current + transitioning next).
- * - Decodes/mixes audio chunks through bounded temporary PCM files (never holds full audio in RAM).
- * - Enforces StatFs free-space check before starting encoding.
- * - Negotiates 1080p first, gracefully falling back to 720p / 540p if encoder rejects 1080p.
- * - Synchronizes video frames and AAC audio timestamps using deterministic microsecond clocks.
- * - Deletes incomplete MediaStore entries and temporary files on cancel or error.
+ * Key guarantees (Milestone 8):
+ * - Rewrites EVERY video sample timestamp via ExportTimestampNormalizer starting at 0 us,
+ *   completely eliminating Surface.unlockCanvasAndPost()'s CLOCK_MONOTONIC uptime bug
+ *   (which caused corrupted durations like 327:27:15 when muxed with 0-based audio).
+ * - Clamps/truncates AAC audio strictly to the video timeline so audio never extends duration.
+ * - Validates final MP4 duration via MediaMetadataRetriever before reporting success.
+ * - High-speed rendering: pre-renders gradient backdrop, legibility scrim, scaled slide bitmaps
+ *   (at most 2 in memory), and affirmation StaticLayout+shadow bitmaps ONCE per slide.
  */
 @Singleton
 class MindMovieMp4Exporter @Inject constructor(
@@ -130,6 +129,8 @@ class MindMovieMp4Exporter @Inject constructor(
         var nextBitmap: Bitmap? = null
         var currentBitmapIndex = -1
         var nextBitmapIndex = -1
+        var renderer: SlideFrameRenderer? = null
+        var pcmAudioMixer: StreamingPcmAudioSource? = null
 
         try {
             onProgress(
@@ -143,42 +144,58 @@ class MindMovieMp4Exporter @Inject constructor(
 
             val windows = MindMovieTimelineCalculator.buildWindows(slides.map { it.slide.durationSeconds })
             val totalDurationMs = windows.last().endMs
-            val totalFrames = max(1, ((totalDurationMs / 1000.0) * ExportFrameLayoutCalculator.FPS).roundToInt())
+            val totalDurationUs = totalDurationMs * 1_000L
+            val fps = ExportFrameLayoutCalculator.FPS
+            val totalFrames = max(1, ((totalDurationMs / 1000.0) * fps).roundToInt())
+            val ptsNormalizer = ExportTimestampNormalizer(fps = fps, totalDurationUs = totalDurationUs)
 
-            // Step 1: Prepare mixed 44.1 kHz stereo PCM audio track if audio is configured
-            val mixedPcmFile: File? = if (hasAudio) {
+            // Step 1: Decode audio source tracks (music + voiceovers) once — stream-mixed in memory!
+            val useAudioTrack = if (hasAudio) {
                 onProgress(
                     MindMovieExportState.Exporting(
                         progressPercent = 5,
-                        phaseLabel = "Mixing audio track...",
+                        phaseLabel = "Mixing audio...",
                         resolutionLabel = resolution.label,
                     ),
                 )
-                prepareMixedPcmTrack(
-                    tempDir = tempDir,
-                    musicPath = musicPath,
-                    musicVolume = detail.board.backgroundMusicVolume,
-                    musicEnabled = detail.board.backgroundMusicEnabled,
-                    slides = slides,
-                    windows = windows.map { it.startMs to it.durationMs },
-                    totalDurationMs = totalDurationMs,
-                    onSubProgress = { frac ->
-                        val pct = (5 + frac * 10).roundToInt().coerceIn(5, 15)
-                        onProgress(
-                            MindMovieExportState.Exporting(
-                                progressPercent = pct,
-                                phaseLabel = "Mixing audio track...",
-                                resolutionLabel = resolution.label,
-                            ),
-                        )
-                    },
-                )
+                val musicPcmFile = musicPath?.let { path ->
+                    val target = File(tempDir, "music.pcm")
+                    if (decodeAudioFileToPcm44100Stereo(path, target, maxDurationMs = min(totalDurationMs + 2_000L, 300_000L))) {
+                        target
+                    } else {
+                        null
+                    }
+                }
+                val voicePcmFiles = Array<File?>(slides.size) { null }
+                slides.forEachIndexed { index, item ->
+                    checkCancelled()
+                    val vPath = item.voiceover?.filePath
+                    if (!vPath.isNullOrBlank() && File(vPath).exists()) {
+                        val target = File(tempDir, "voice_$index.pcm")
+                        if (decodeAudioFileToPcm44100Stereo(vPath, target, maxDurationMs = 120_000L)) {
+                            voicePcmFiles[index] = target
+                        }
+                    }
+                }
+                if (musicPcmFile != null || voicePcmFiles.any { it != null }) {
+                    pcmAudioMixer = StreamingPcmAudioSource(
+                        musicPcmFile = musicPcmFile,
+                        musicVolume = detail.board.backgroundMusicVolume,
+                        musicEnabled = detail.board.backgroundMusicEnabled,
+                        voicePcmFiles = voicePcmFiles,
+                        windows = windows.map { it.startMs to it.durationMs },
+                        totalDurationMs = totalDurationMs,
+                    )
+                    true
+                } else {
+                    false
+                }
             } else {
-                null
+                false
             }
             checkCancelled()
 
-            // Step 2: Configure H.264 video encoder with Surface input
+            // Step 2: Configure hardware-preferred H.264 encoder with zero B-frames so decode order == PTS order
             val videoFormat = MediaFormat.createVideoFormat(
                 MediaFormat.MIMETYPE_VIDEO_AVC,
                 resolution.width,
@@ -186,8 +203,11 @@ class MindMovieMp4Exporter @Inject constructor(
             ).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, resolution.bitrateBps)
-                setInteger(MediaFormat.KEY_FRAME_RATE, ExportFrameLayoutCalculator.FPS)
+                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+                }
             }
 
             videoEncoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC).apply {
@@ -196,8 +216,7 @@ class MindMovieMp4Exporter @Inject constructor(
                 start()
             }
 
-            // Step 3: Configure AAC audio encoder if mixed audio exists
-            val useAudioTrack = mixedPcmFile != null && mixedPcmFile.exists() && mixedPcmFile.length() > 0L
+            // Step 3: Configure AAC audio encoder if audio is present
             if (useAudioTrack) {
                 val audioFormat = MediaFormat.createAudioFormat(
                     MediaFormat.MIMETYPE_AUDIO_AAC,
@@ -214,7 +233,7 @@ class MindMovieMp4Exporter @Inject constructor(
                 }
             }
 
-            // Step 4: Prepare destination muxer targeting Movies/Reverie
+            // Step 4: Prepare destination muxer
             val timestamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
             val displayName = ExportFileNameHelper.buildFileName(detail.board.title, orientation, timestamp)
             val activeMuxer = MediaMuxer(localTempMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -226,158 +245,133 @@ class MindMovieMp4Exporter @Inject constructor(
             var audioTrackIndex = -1
             var videoEos = false
             var audioEos = !useAudioTrack
-
-            val pcmStream = if (useAudioTrack) DataInputStream(BufferedInputStream(FileInputStream(mixedPcmFile!!))) else null
             var audioInputDone = !useAudioTrack
             var audioSamplesSubmitted = 0L
             val audioChunkBytes = ByteArray(4096) // 1024 stereo 16-bit frames
 
-            val renderer = SlideFrameRenderer(resolution.width, resolution.height)
-            val frameDurationUs = 1_000_000L / ExportFrameLayoutCalculator.FPS
+            val frameRenderer = SlideFrameRenderer(resolution.width, resolution.height)
+            renderer = frameRenderer
+            val activeMixer = pcmAudioMixer
+            val frameDurationUs = ptsNormalizer.frameDurationUs
 
-            try {
-                // Step 5: Render and encode frames
-                var lastReportedPct = 15
-                for (frameIdx in 0 until totalFrames) {
-                    checkCancelled()
-                    val elapsedMs = (frameIdx * 1000L) / ExportFrameLayoutCalculator.FPS
-                    val pos = MindMovieTimelineCalculator.resolvePosition(windows, elapsedMs, repeat = false)
-                    val slideIndex = pos.slideIndex.coerceIn(0, slides.lastIndex)
-                    val hasNext = slideIndex < slides.lastIndex
+            // Helper lambda to start muxer once all active tracks have emitted output formats
+            val maybeStartMuxer = {
+                if (!muxerStarted && videoTrackIndex >= 0 && (!useAudioTrack || audioTrackIndex >= 0)) {
+                    activeMuxer.start()
+                    muxerStarted = true
+                }
+            }
 
-                    // Load current slide bitmap lazily (and recycle previous)
-                    if (currentBitmapIndex != slideIndex) {
-                        if (nextBitmapIndex == slideIndex && nextBitmap != null) {
-                            currentBitmap?.recycle()
-                            currentBitmap = nextBitmap
-                            currentBitmapIndex = slideIndex
-                            nextBitmap = null
-                            nextBitmapIndex = -1
-                        } else {
-                            currentBitmap?.recycle()
-                            currentBitmap = decodeSlideBitmap(slides[slideIndex].slide.imagePath, resolution.width, resolution.height)
-                            currentBitmapIndex = slideIndex
-                        }
-                    }
+            // Step 5: Render and encode slides using deterministic 0-based PTS
+            var lastReportedPct = 10
+            onProgress(
+                MindMovieExportState.Exporting(
+                    progressPercent = lastReportedPct,
+                    phaseLabel = "Rendering slides...",
+                    resolutionLabel = resolution.label,
+                ),
+            )
 
-                    val visuals = ExportFrameLayoutCalculator.computeSlideVisuals(
-                        slideElapsedMs = pos.slideElapsedMs,
-                        slideDurationMs = pos.slideDurationMs,
-                        hasNextSlide = hasNext,
-                        isFirstSlide = slideIndex == 0,
-                    )
+            for (frameIdx in 0 until totalFrames) {
+                checkCancelled()
+                val elapsedMs = (frameIdx * 1000L) / fps
+                val pos = MindMovieTimelineCalculator.resolvePosition(windows, elapsedMs, repeat = false)
+                val slideIndex = pos.slideIndex.coerceIn(0, slides.lastIndex)
+                val hasNext = slideIndex < slides.lastIndex
 
-                    // Only load next slide bitmap during crossfade window
-                    if (hasNext && visuals.crossfadeNextAlpha > 0.01f) {
-                        if (nextBitmapIndex != slideIndex + 1) {
-                            nextBitmap?.recycle()
-                            nextBitmap = decodeSlideBitmap(slides[slideIndex + 1].slide.imagePath, resolution.width, resolution.height)
-                            nextBitmapIndex = slideIndex + 1
-                        }
-                    } else if (nextBitmap != null) {
-                        nextBitmap?.recycle()
+                // Load & pre-scale current slide bitmap lazily (and cache its affirmation overlay!)
+                if (currentBitmapIndex != slideIndex) {
+                    if (nextBitmapIndex == slideIndex && nextBitmap != null) {
+                        currentBitmap?.recycle()
+                        currentBitmap = nextBitmap
+                        currentBitmapIndex = slideIndex
                         nextBitmap = null
                         nextBitmapIndex = -1
-                    }
-
-                    val surface = inputSurface ?: error("Video encoder surface unavailable.")
-                    val canvas: Canvas = surface.lockCanvas(null)
-                    try {
-                        renderer.drawFrame(
-                            canvas = canvas,
-                            currentSlide = slides[slideIndex],
-                            currentBitmap = currentBitmap,
-                            nextSlide = if (hasNext) slides[slideIndex + 1] else null,
-                            nextBitmap = nextBitmap,
-                            visuals = visuals,
+                    } else {
+                        currentBitmap?.recycle()
+                        currentBitmap = decodeAndPrescaleSlideBitmap(
+                            path = slides[slideIndex].slide.imagePath,
+                            canvasW = resolution.width,
+                            canvasH = resolution.height,
                         )
-                    } finally {
-                        surface.unlockCanvasAndPost(canvas)
+                        currentBitmapIndex = slideIndex
                     }
+                    frameRenderer.prepareAffirmationBitmap(
+                        text = slides[slideIndex].slide.affirmationText,
+                        hasImage = currentBitmap != null,
+                    )
+                }
 
-                    // Drain pending video packets & keep audio track fed/muxed in lockstep
-                    val drainVideo = drainEncoder(
+                val visuals = ExportFrameLayoutCalculator.computeSlideVisuals(
+                    slideElapsedMs = pos.slideElapsedMs,
+                    slideDurationMs = pos.slideDurationMs,
+                    hasNextSlide = hasNext,
+                    isFirstSlide = slideIndex == 0,
+                )
+
+                // Only load next slide bitmap during crossfade window
+                if (hasNext && visuals.crossfadeNextAlpha > 0.01f) {
+                    if (nextBitmapIndex != slideIndex + 1) {
+                        nextBitmap?.recycle()
+                        nextBitmap = decodeAndPrescaleSlideBitmap(
+                            path = slides[slideIndex + 1].slide.imagePath,
+                            canvasW = resolution.width,
+                            canvasH = resolution.height,
+                        )
+                        nextBitmapIndex = slideIndex + 1
+                    }
+                } else if (nextBitmap != null) {
+                    nextBitmap?.recycle()
+                    nextBitmap = null
+                    nextBitmapIndex = -1
+                }
+
+                val surface = inputSurface ?: error("Video encoder surface unavailable.")
+                val canvas: Canvas = surface.lockCanvas(null)
+                try {
+                    frameRenderer.drawFrame(
+                        canvas = canvas,
+                        currentBitmap = currentBitmap,
+                        nextBitmap = nextBitmap,
+                        visuals = visuals,
+                    )
+                } finally {
+                    surface.unlockCanvasAndPost(canvas)
+                }
+
+                // Drain encoded video frames rewriting CLOCK_MONOTONIC PTS -> exact 0-based PTS
+                if (drainEncoder(
                         encoder = videoEncoder,
                         info = videoInfo,
                         muxer = activeMuxer,
                         trackIndex = videoTrackIndex,
                         muxerStarted = muxerStarted,
-                        timeoutUs = 10_000L,
+                        timeoutUs = 6_000L,
+                        isVideo = true,
+                        ptsNormalizer = ptsNormalizer,
                         onFormatChanged = { format ->
                             videoTrackIndex = activeMuxer.addTrack(format)
-                            if (!muxerStarted && videoTrackIndex >= 0 && (!useAudioTrack || audioTrackIndex >= 0)) {
-                                activeMuxer.start()
-                                muxerStarted = true
-                            }
+                            maybeStartMuxer()
                         },
                     )
-                    if (drainVideo) videoEos = true
-
-                    if (useAudioTrack && audioEncoder != null && pcmStream != null) {
-                        val targetVideoUs = frameIdx * frameDurationUs
-                        var guard = 0
-                        while (!audioInputDone && guard < 16) {
-                            val currentAudioUs = (audioSamplesSubmitted * 1_000_000L) / ExportPcmAudioMixer.TARGET_SAMPLE_RATE
-                            if (currentAudioUs > targetVideoUs + 120_000L) break
-                            val submitted = feedAudioEncoder(
-                                encoder = audioEncoder,
-                                pcmStream = pcmStream,
-                                buffer = audioChunkBytes,
-                                samplesSubmitted = audioSamplesSubmitted,
-                            )
-                            if (submitted < 0) {
-                                audioInputDone = true
-                            } else {
-                                audioSamplesSubmitted += submitted
-                            }
-                            val drainAudio = drainEncoder(
-                                encoder = audioEncoder,
-                                info = audioInfo,
-                                muxer = activeMuxer,
-                                trackIndex = audioTrackIndex,
-                                muxerStarted = muxerStarted,
-                                timeoutUs = 2_000L,
-                                onFormatChanged = { format ->
-                                    audioTrackIndex = activeMuxer.addTrack(format)
-                                    if (!muxerStarted && videoTrackIndex >= 0 && audioTrackIndex >= 0) {
-                                        activeMuxer.start()
-                                        muxerStarted = true
-                                    }
-                                },
-                            )
-                            if (drainAudio) audioEos = true
-                            guard++
-                        }
-                    }
-
-                    val pct = (15 + (frameIdx.toFloat() / totalFrames.toFloat()) * 78f).roundToInt().coerceIn(15, 93)
-                    if (pct > lastReportedPct) {
-                        lastReportedPct = pct
-                        onProgress(
-                            MindMovieExportState.Exporting(
-                                progressPercent = pct,
-                                phaseLabel = "Rendering slide ${slideIndex + 1} of ${slides.size}...",
-                                resolutionLabel = resolution.label,
-                            ),
-                        )
-                    }
+                ) {
+                    videoEos = true
                 }
 
-                // Step 6: Signal end-of-stream and drain remaining frames/samples
-                onProgress(
-                    MindMovieExportState.Exporting(
-                        progressPercent = 95,
-                        phaseLabel = "Finalizing video...",
-                        resolutionLabel = resolution.label,
-                    ),
-                )
-
-                videoEncoder.signalEndOfInputStream()
-
-                if (useAudioTrack && audioEncoder != null && pcmStream != null && !audioInputDone) {
-                    while (!audioInputDone) {
-                        checkCancelled()
-                        val submitted = feedAudioEncoder(audioEncoder, pcmStream, audioChunkBytes, audioSamplesSubmitted)
+                // Interleave on-the-fly mixed audio strictly aligned to video frame clock
+                if (useAudioTrack && audioEncoder != null && activeMixer != null) {
+                    val targetVideoUs = frameIdx * frameDurationUs
+                    var guard = 0
+                    while (!audioInputDone && guard < 16) {
+                        val currentAudioUs = (audioSamplesSubmitted * 1_000_000L) / ExportPcmAudioMixer.TARGET_SAMPLE_RATE
+                        if (currentAudioUs > targetVideoUs + 100_000L) break
+                        val submitted = feedStreamingAudioEncoder(
+                            encoder = audioEncoder,
+                            mixer = activeMixer,
+                            buffer = audioChunkBytes,
+                            samplesSubmitted = audioSamplesSubmitted,
+                            totalDurationUs = totalDurationUs,
+                        )
                         if (submitted < 0) {
                             audioInputDone = true
                         } else {
@@ -389,65 +383,119 @@ class MindMovieMp4Exporter @Inject constructor(
                                 muxer = activeMuxer,
                                 trackIndex = audioTrackIndex,
                                 muxerStarted = muxerStarted,
-                                timeoutUs = 5_000L,
+                                timeoutUs = 1_500L,
+                                isVideo = false,
+                                ptsNormalizer = ptsNormalizer,
                                 onFormatChanged = { format ->
                                     audioTrackIndex = activeMuxer.addTrack(format)
-                                    if (!muxerStarted && videoTrackIndex >= 0 && audioTrackIndex >= 0) {
-                                        activeMuxer.start()
-                                        muxerStarted = true
-                                    }
+                                    maybeStartMuxer()
                                 },
                             )
                         ) {
                             audioEos = true
                         }
+                        guard++
                     }
                 }
 
-                var drainAttempts = 0
-                while ((!videoEos || !audioEos) && drainAttempts < 400) {
+                val pct = (10 + (frameIdx.toFloat() / totalFrames.toFloat()) * 80f).roundToInt().coerceIn(10, 90)
+                if (pct > lastReportedPct) {
+                    lastReportedPct = pct
+                    onProgress(
+                        MindMovieExportState.Exporting(
+                            progressPercent = pct,
+                            phaseLabel = "Encoding slide ${slideIndex + 1} of ${slides.size}...",
+                            resolutionLabel = resolution.label,
+                        ),
+                    )
+                }
+            }
+
+            // Step 6: Signal end-of-stream and drain remaining packets
+            onProgress(
+                MindMovieExportState.Exporting(
+                    progressPercent = 93,
+                    phaseLabel = "Finalizing...",
+                    resolutionLabel = resolution.label,
+                ),
+            )
+
+            videoEncoder.signalEndOfInputStream()
+
+            if (useAudioTrack && audioEncoder != null && activeMixer != null && !audioInputDone) {
+                while (!audioInputDone) {
                     checkCancelled()
-                    if (!videoEos) {
-                        videoEos = drainEncoder(
-                            encoder = videoEncoder,
-                            info = videoInfo,
-                            muxer = activeMuxer,
-                            trackIndex = audioOrVideoTrack(videoTrackIndex),
-                            muxerStarted = muxerStarted,
-                            timeoutUs = 10_000L,
-                            onFormatChanged = { format ->
-                                videoTrackIndex = activeMuxer.addTrack(format)
-                                if (!muxerStarted && videoTrackIndex >= 0 && (!useAudioTrack || audioTrackIndex >= 0)) {
-                                    activeMuxer.start()
-                                    muxerStarted = true
-                                }
-                            },
-                        )
+                    val submitted = feedStreamingAudioEncoder(
+                        encoder = audioEncoder,
+                        mixer = activeMixer,
+                        buffer = audioChunkBytes,
+                        samplesSubmitted = audioSamplesSubmitted,
+                        totalDurationUs = totalDurationUs,
+                    )
+                    if (submitted < 0) {
+                        audioInputDone = true
+                    } else {
+                        audioSamplesSubmitted += submitted
                     }
-                    if (!audioEos && audioEncoder != null) {
-                        audioEos = drainEncoder(
+                    if (drainEncoder(
                             encoder = audioEncoder,
                             info = audioInfo,
                             muxer = activeMuxer,
-                            trackIndex = audioOrVideoTrack(audioTrackIndex),
+                            trackIndex = audioTrackIndex,
                             muxerStarted = muxerStarted,
-                            timeoutUs = 10_000L,
+                            timeoutUs = 5_000L,
+                            isVideo = false,
+                            ptsNormalizer = ptsNormalizer,
                             onFormatChanged = { format ->
                                 audioTrackIndex = activeMuxer.addTrack(format)
-                                if (!muxerStarted && videoTrackIndex >= 0 && audioTrackIndex >= 0) {
-                                    activeMuxer.start()
-                                    muxerStarted = true
-                                }
+                                maybeStartMuxer()
                             },
                         )
+                    ) {
+                        audioEos = true
                     }
-                    drainAttempts++
                 }
-            } finally {
-                pcmStream?.close()
             }
 
-            // Release muxer/encoders cleanly before publishing to MediaStore
+            var drainAttempts = 0
+            while ((!videoEos || !audioEos) && drainAttempts < 400) {
+                checkCancelled()
+                if (!videoEos) {
+                    videoEos = drainEncoder(
+                        encoder = videoEncoder,
+                        info = videoInfo,
+                        muxer = activeMuxer,
+                        trackIndex = videoTrackIndex,
+                        muxerStarted = muxerStarted,
+                        timeoutUs = 10_000L,
+                        isVideo = true,
+                        ptsNormalizer = ptsNormalizer,
+                        onFormatChanged = { format ->
+                            videoTrackIndex = activeMuxer.addTrack(format)
+                            maybeStartMuxer()
+                        },
+                    )
+                }
+                if (!audioEos && audioEncoder != null) {
+                    audioEos = drainEncoder(
+                        encoder = audioEncoder,
+                        info = audioInfo,
+                        muxer = activeMuxer,
+                        trackIndex = audioTrackIndex,
+                        muxerStarted = muxerStarted,
+                        timeoutUs = 10_000L,
+                        isVideo = false,
+                        ptsNormalizer = ptsNormalizer,
+                        onFormatChanged = { format ->
+                            audioTrackIndex = activeMuxer.addTrack(format)
+                            maybeStartMuxer()
+                        },
+                    )
+                }
+                drainAttempts++
+            }
+
+            // Release muxer/encoders cleanly before validating MP4
             if (muxerStarted) {
                 runCatching { activeMuxer.stop() }
             }
@@ -472,7 +520,22 @@ class MindMovieMp4Exporter @Inject constructor(
                 return@withContext MindMovieExportState.Error("Export produced an empty video file. Please try again.")
             }
 
-            // Step 7: Save into user's Movies/Reverie via MediaStore (API 29+) or legacy Movies directory
+            // Step 7: Validate generated MP4 duration & metadata before publishing
+            onProgress(
+                MindMovieExportState.Exporting(
+                    progressPercent = 96,
+                    phaseLabel = "Validating MP4...",
+                    resolutionLabel = resolution.label,
+                ),
+            )
+            val actualDurationMs = readVideoDurationMs(localTempMp4)
+            if (actualDurationMs > 0L && !ExportDurationValidator.isDurationValid(actualDurationMs, totalDurationMs)) {
+                return@withContext MindMovieExportState.Error(
+                    "Exported video duration check failed (expected ~${totalDurationSec}s, got ${actualDurationMs / 1000L}s). Please try again.",
+                )
+            }
+
+            // Step 8: Publish to Movies/Reverie via MediaStore
             onProgress(
                 MindMovieExportState.Exporting(
                     progressPercent = 98,
@@ -496,6 +559,7 @@ class MindMovieMp4Exporter @Inject constructor(
                 resolutionLabel = resolution.label,
                 fileSizeBytes = finalSize,
                 orientation = orientation,
+                actualDurationMs = if (actualDurationMs > 0L) actualDurationMs else totalDurationMs,
             )
         } catch (_: CancellationException) {
             deletePartialOutput(mediaStoreUri, legacyOutputFile)
@@ -511,6 +575,8 @@ class MindMovieMp4Exporter @Inject constructor(
             }
             MindMovieExportState.Error(message)
         } finally {
+            pcmAudioMixer?.close()
+            renderer?.release()
             currentBitmap?.recycle()
             nextBitmap?.recycle()
             if (muxer != null) {
@@ -530,8 +596,6 @@ class MindMovieMp4Exporter @Inject constructor(
         }
     }
 
-    private fun audioOrVideoTrack(index: Int): Int = index
-
     private suspend fun checkCancelled() {
         coroutineContext.ensureActive()
         if (cancelRequested.get()) throw CancellationException("Export cancelled by user.")
@@ -544,6 +608,8 @@ class MindMovieMp4Exporter @Inject constructor(
         trackIndex: Int,
         muxerStarted: Boolean,
         timeoutUs: Long,
+        isVideo: Boolean,
+        ptsNormalizer: ExportTimestampNormalizer,
         onFormatChanged: (MediaFormat) -> Unit,
     ): Boolean {
         while (true) {
@@ -557,9 +623,17 @@ class MindMovieMp4Exporter @Inject constructor(
                     val encodedData = encoder.getOutputBuffer(outIndex)
                     val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                     if (encodedData != null && info.size > 0 && !isConfig && muxerStarted && trackIndex >= 0) {
-                        encodedData.position(info.offset)
-                        encodedData.limit(info.offset + info.size)
-                        muxer.writeSampleData(trackIndex, encodedData, info)
+                        val normalizedPtsUs: Long? = if (isVideo) {
+                            ptsNormalizer.nextVideoPtsUs()
+                        } else {
+                            ptsNormalizer.normalizeAudioPtsUs(info.presentationTimeUs)
+                        }
+                        if (normalizedPtsUs != null) {
+                            info.presentationTimeUs = normalizedPtsUs
+                            encodedData.position(info.offset)
+                            encodedData.limit(info.offset + info.size)
+                            muxer.writeSampleData(trackIndex, encodedData, info)
+                        }
                     }
                     val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
                     encoder.releaseOutputBuffer(outIndex, false)
@@ -570,185 +644,49 @@ class MindMovieMp4Exporter @Inject constructor(
         }
     }
 
-    private fun feedAudioEncoder(
+    private fun feedStreamingAudioEncoder(
         encoder: MediaCodec,
-        pcmStream: DataInputStream,
+        mixer: StreamingPcmAudioSource,
         buffer: ByteArray,
         samplesSubmitted: Long,
+        totalDurationUs: Long,
     ): Long {
+        val currentPtsUs = (samplesSubmitted * 1_000_000L) / ExportPcmAudioMixer.TARGET_SAMPLE_RATE
         val inIndex = encoder.dequeueInputBuffer(5_000L)
         if (inIndex < 0) return 0L
         val inputBuffer = encoder.getInputBuffer(inIndex) ?: return 0L
         inputBuffer.clear()
 
-        val read = pcmStream.read(buffer, 0, min(buffer.size, inputBuffer.remaining()))
-        return if (read <= 0) {
-            val ptsUs = (samplesSubmitted * 1_000_000L) / ExportPcmAudioMixer.TARGET_SAMPLE_RATE
-            encoder.queueInputBuffer(inIndex, 0, 0, ptsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+        if (currentPtsUs >= totalDurationUs) {
+            encoder.queueInputBuffer(inIndex, 0, 0, totalDurationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            return -1L
+        }
+
+        val maxFramesByCapacity = min(buffer.size, inputBuffer.remaining()) / 4
+        val remainingFrames = (((totalDurationUs - currentPtsUs) * ExportPcmAudioMixer.TARGET_SAMPLE_RATE) / 1_000_000L)
+            .coerceAtLeast(0L)
+            .toInt()
+        val framesToRead = min(maxFramesByCapacity, remainingFrames)
+        if (framesToRead <= 0) {
+            encoder.queueInputBuffer(inIndex, 0, 0, totalDurationUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+            return -1L
+        }
+
+        val bytesProduced = mixer.readMixedBytes(buffer, framesToRead)
+        return if (bytesProduced <= 0) {
+            encoder.queueInputBuffer(inIndex, 0, 0, currentPtsUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             -1L
         } else {
-            val alignedRead = read - (read % 4)
-            if (alignedRead <= 0) return 0L
+            val alignedRead = bytesProduced - (bytesProduced % 4)
             inputBuffer.put(buffer, 0, alignedRead)
-            val ptsUs = (samplesSubmitted * 1_000_000L) / ExportPcmAudioMixer.TARGET_SAMPLE_RATE
-            encoder.queueInputBuffer(inIndex, 0, alignedRead, ptsUs, 0)
+            encoder.queueInputBuffer(inIndex, 0, alignedRead, currentPtsUs, 0)
             (alignedRead / 4).toLong()
         }
     }
 
-    private suspend fun prepareMixedPcmTrack(
-        tempDir: File,
-        musicPath: String?,
-        musicVolume: Float,
-        musicEnabled: Boolean,
-        slides: List<MindMovieSlideItem>,
-        windows: List<Pair<Long, Long>>,
-        totalDurationMs: Long,
-        onSubProgress: (Float) -> Unit,
-    ): File? {
-        val maxSamplesCapMs = min(totalDurationMs, 600_000L) // Safety cap: 10 minutes
-        val totalFrames = (maxSamplesCapMs * ExportPcmAudioMixer.TARGET_SAMPLE_RATE) / 1000L
-
-        val musicPcmFile: File? = musicPath?.let { path ->
-            val target = File(tempDir, "music.pcm")
-            if (decodeAudioFileToPcm44100Stereo(path, target, maxDurationMs = 300_000L)) target else null
-        }
-
-        val voicePcmFiles = Array<File?>(slides.size) { null }
-        slides.forEachIndexed { index, item ->
-            checkCancelled()
-            val vPath = item.voiceover?.filePath
-            if (!vPath.isNullOrBlank() && File(vPath).exists()) {
-                val target = File(tempDir, "voice_$index.pcm")
-                if (decodeAudioFileToPcm44100Stereo(vPath, target, maxDurationMs = 30_000L)) {
-                    voicePcmFiles[index] = target
-                }
-            }
-        }
-
-        if (musicPcmFile == null && voicePcmFiles.all { it == null }) {
-            return null
-        }
-
-        val mixedFile = File(tempDir, "mixed.pcm")
-        val chunkFrames = 4096
-        val destShorts = ShortArray(chunkFrames * 2)
-        val musicShorts = ShortArray(chunkFrames * 2)
-        val voiceShorts = ShortArray(chunkFrames * 2)
-        val byteScratch = ByteArray(chunkFrames * 4)
-
-        var musicInput: DataInputStream? = musicPcmFile?.let { DataInputStream(BufferedInputStream(FileInputStream(it))) }
-        val voiceInputs = Array<DataInputStream?>(slides.size) { null }
-        var duckGain = 1.0f
-
-        try {
-            DataOutputStream(BufferedOutputStream(FileOutputStream(mixedFile))).use { out ->
-                var framesWritten = 0L
-                while (framesWritten < totalFrames) {
-                    checkCancelled()
-                    val framesThisChunk = min(chunkFrames.toLong(), totalFrames - framesWritten).toInt()
-                    val shortsThisChunk = framesThisChunk * 2
-                    val bytesThisChunk = framesThisChunk * 4
-
-                    // Read looping background music chunk
-                    val hasMusicChunk = if (musicPcmFile != null && musicPcmFile.length() > 0L) {
-                        var offset = 0
-                        while (offset < bytesThisChunk) {
-                            var activeMusic = musicInput
-                            if (activeMusic == null) {
-                                activeMusic = DataInputStream(BufferedInputStream(FileInputStream(musicPcmFile)))
-                                musicInput = activeMusic
-                            }
-                            val r = activeMusic.read(byteScratch, offset, bytesThisChunk - offset)
-                            if (r <= 0) {
-                                activeMusic.close()
-                                val reopened = DataInputStream(BufferedInputStream(FileInputStream(musicPcmFile)))
-                                musicInput = reopened
-                                val retry = reopened.read(byteScratch, offset, bytesThisChunk - offset)
-                                if (retry <= 0) break
-                                offset += retry
-                            } else {
-                                offset += r
-                            }
-                        }
-                        if (offset < bytesThisChunk) {
-                            byteScratch.fill(0, offset, bytesThisChunk)
-                        }
-                        ByteBuffer.wrap(byteScratch, 0, bytesThisChunk)
-                            .order(ByteOrder.LITTLE_ENDIAN)
-                            .asShortBuffer()
-                            .get(musicShorts, 0, shortsThisChunk)
-                        true
-                    } else {
-                        false
-                    }
-
-                    // Determine active slide & optional voiceover
-                    val elapsedMs = (framesWritten * 1000L) / ExportPcmAudioMixer.TARGET_SAMPLE_RATE
-                    val activeIdx = windows.indexOfFirst { (start, dur) -> elapsedMs >= start && elapsedMs < start + dur }
-                        .takeIf { it >= 0 } ?: slides.lastIndex
-                    val voiceFile = voicePcmFiles.getOrNull(activeIdx)
-                    val hasVoiceChunk = if (voiceFile != null) {
-                        val existing = voiceInputs[activeIdx]
-                            ?: DataInputStream(BufferedInputStream(FileInputStream(voiceFile))).also { voiceInputs[activeIdx] = it }
-                        val read = readExactOrPartial(existing, byteScratch, bytesThisChunk)
-                        if (read > 0) {
-                            if (read < bytesThisChunk) {
-                                byteScratch.fill(0, read, bytesThisChunk)
-                            }
-                            ByteBuffer.wrap(byteScratch, 0, bytesThisChunk)
-                                .order(ByteOrder.LITTLE_ENDIAN)
-                                .asShortBuffer()
-                                .get(voiceShorts, 0, shortsThisChunk)
-                            true
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    }
-
-                    val activeDest = if (shortsThisChunk == destShorts.size) destShorts else ShortArray(shortsThisChunk)
-                    duckGain = ExportPcmAudioMixer.mixChunk(
-                        dest = activeDest,
-                        musicChunk = if (hasMusicChunk) musicShorts else null,
-                        musicVolume = musicVolume,
-                        voiceChunk = if (hasVoiceChunk) voiceShorts else null,
-                        voiceVolume = 1.0f,
-                        currentDuckGain = duckGain,
-                        musicEnabled = musicEnabled,
-                    )
-
-                    ByteBuffer.wrap(byteScratch, 0, bytesThisChunk)
-                        .order(ByteOrder.LITTLE_ENDIAN)
-                        .asShortBuffer()
-                        .put(activeDest, 0, shortsThisChunk)
-                    out.write(byteScratch, 0, bytesThisChunk)
-
-                    framesWritten += framesThisChunk
-                    onSubProgress(framesWritten.toFloat() / totalFrames.toFloat())
-                }
-            }
-        } finally {
-            musicInput?.close()
-            voiceInputs.forEach { it?.close() }
-        }
-
-        return mixedFile
-    }
-
-    private fun readExactOrPartial(stream: DataInputStream, dst: ByteArray, length: Int): Int {
-        var total = 0
-        while (total < length) {
-            val r = stream.read(dst, total, length - total)
-            if (r <= 0) break
-            total += r
-        }
-        return total
-    }
-
     /**
-     * Decodes any Android-supported audio file (MP3/M4A/AAC/WAV/OGG) into raw 44.1 kHz stereo 16-bit PCM.
+     * Decodes any Android-supported audio file into raw 44.1 kHz stereo 16-bit PCM.
+     * Skips resampling entirely when source is already 44.1 kHz stereo for maximum speed.
      */
     private suspend fun decodeAudioFileToPcm44100Stereo(
         sourcePath: String,
@@ -786,8 +724,9 @@ class MindMovieMp4Exporter @Inject constructor(
             var outputDone = false
             val maxFrames = (maxDurationMs * ExportPcmAudioMixer.TARGET_SAMPLE_RATE) / 1000L
             var totalOutFrames = 0L
+            var byteScratch = ByteArray(16_384)
 
-            DataOutputStream(BufferedOutputStream(FileOutputStream(targetPcmFile))).use { out ->
+            BufferedOutputStream(FileOutputStream(targetPcmFile), 65_536).use { out ->
                 while (!outputDone && totalOutFrames < maxFrames) {
                     checkCancelled()
                     if (!inputDone) {
@@ -821,16 +760,27 @@ class MindMovieMp4Exporter @Inject constructor(
                             if (outBuf != null && info.size > 0) {
                                 outBuf.position(info.offset)
                                 outBuf.limit(info.offset + info.size)
-                                val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                                val rawShorts = ShortArray(shortBuf.remaining())
-                                shortBuf.get(rawShorts)
-
-                                val stereo = ExportPcmAudioMixer.resampleToStereo44100(rawShorts, sampleRate, channelCount)
-                                if (stereo.isNotEmpty()) {
-                                    val bytes = ByteArray(stereo.size * 2)
-                                    ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(stereo)
-                                    out.write(bytes)
-                                    totalOutFrames += stereo.size / 2
+                                if (sampleRate == ExportPcmAudioMixer.TARGET_SAMPLE_RATE && channelCount == ExportPcmAudioMixer.TARGET_CHANNELS) {
+                                    // Fast zero-resample direct copy
+                                    if (byteScratch.size < info.size) byteScratch = ByteArray(info.size)
+                                    outBuf.get(byteScratch, 0, info.size)
+                                    out.write(byteScratch, 0, info.size)
+                                    totalOutFrames += (info.size / 4).toLong()
+                                } else {
+                                    val shortBuf = outBuf.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+                                    val rawShorts = ShortArray(shortBuf.remaining())
+                                    shortBuf.get(rawShorts)
+                                    val stereo = ExportPcmAudioMixer.resampleToStereo44100(rawShorts, sampleRate, channelCount)
+                                    if (stereo.isNotEmpty()) {
+                                        val neededBytes = stereo.size * 2
+                                        if (byteScratch.size < neededBytes) byteScratch = ByteArray(neededBytes)
+                                        ByteBuffer.wrap(byteScratch, 0, neededBytes)
+                                            .order(ByteOrder.LITTLE_ENDIAN)
+                                            .asShortBuffer()
+                                            .put(stereo)
+                                        out.write(byteScratch, 0, neededBytes)
+                                        totalOutFrames += stereo.size / 2
+                                    }
                                 }
                             }
                             val eos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
@@ -854,6 +804,16 @@ class MindMovieMp4Exporter @Inject constructor(
             runCatching { extractor.release() }
         }
     }
+
+    private fun readVideoDurationMs(file: File): Long = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } finally {
+            retriever.release()
+        }
+    }.getOrDefault(0L)
 
     private fun saveToMoviesGallery(sourceMp4: File, displayName: String): Pair<Uri?, File?> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -918,7 +878,7 @@ class MindMovieMp4Exporter @Inject constructor(
         }
     }
 
-    private fun decodeSlideBitmap(path: String?, targetW: Int, targetH: Int): Bitmap? {
+    private fun decodeAndPrescaleSlideBitmap(path: String?, canvasW: Int, canvasH: Int): Bitmap? {
         if (path.isNullOrBlank()) return null
         val file = File(path)
         if (!file.exists()) return null
@@ -926,136 +886,301 @@ class MindMovieMp4Exporter @Inject constructor(
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(path, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            val maxEdge = max(targetW, targetH)
+            val targetMaxW = (canvasW * ExportFrameLayoutCalculator.MAX_KEN_BURNS_ZOOM).roundToInt()
+            val targetMaxH = (canvasH * ExportFrameLayoutCalculator.MAX_KEN_BURNS_ZOOM).roundToInt()
             val opts = BitmapFactory.Options().apply {
-                inSampleSize = BitmapSampleCalculator.calculateInSampleSize(bounds.outWidth, bounds.outHeight, maxEdge)
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inSampleSize = BitmapSampleCalculator.calculateInSampleSize(bounds.outWidth, bounds.outHeight, max(targetMaxW, targetMaxH))
+                inPreferredConfig = Bitmap.Config.RGB_565
             }
-            BitmapFactory.decodeFile(path, opts)
+            val decoded = BitmapFactory.decodeFile(path, opts) ?: return null
+            val fit = ExportFrameLayoutCalculator.computeFitRect(decoded.width, decoded.height, canvasW, canvasH, 1.0f)
+            val scaledW = (fit.width * ExportFrameLayoutCalculator.MAX_KEN_BURNS_ZOOM).roundToInt().coerceAtLeast(1)
+            val scaledH = (fit.height * ExportFrameLayoutCalculator.MAX_KEN_BURNS_ZOOM).roundToInt().coerceAtLeast(1)
+            if (scaledW < decoded.width || scaledH < decoded.height) {
+                val scaled = Bitmap.createScaledBitmap(decoded, scaledW, scaledH, true)
+                if (scaled !== decoded) decoded.recycle()
+                scaled
+            } else {
+                decoded
+            }
         }.getOrNull()
     }
 }
 
 /**
- * Draws a single cinematic Reverie Mind Movie frame onto the MediaCodec input Surface Canvas.
+ * On-the-fly PCM audio mixer streaming directly into the AAC encoder with ZERO intermediate
+ * giant `mixed.pcm` disk file and reusable buffers.
+ */
+private class StreamingPcmAudioSource(
+    private val musicPcmFile: File?,
+    private val musicVolume: Float,
+    private val musicEnabled: Boolean,
+    private val voicePcmFiles: Array<File?>,
+    private val windows: List<Pair<Long, Long>>,
+    totalDurationMs: Long,
+) {
+    private val totalFrames = (totalDurationMs * ExportPcmAudioMixer.TARGET_SAMPLE_RATE) / 1000L
+    private var framesRead = 0L
+    private var duckGain = 1.0f
+
+    private var musicStream: DataInputStream? = musicPcmFile?.let {
+        DataInputStream(BufferedInputStream(FileInputStream(it), 65_536))
+    }
+    private val voiceStreams = Array<DataInputStream?>(voicePcmFiles.size) { null }
+
+    private var musicBytes = ByteArray(4096)
+    private var voiceBytes = ByteArray(4096)
+    private var musicShorts = ShortArray(2048)
+    private var voiceShorts = ShortArray(2048)
+    private var destShorts = ShortArray(2048)
+
+    fun readMixedBytes(outBytes: ByteArray, requestedFrames: Int): Int {
+        if (framesRead >= totalFrames || requestedFrames <= 0) return -1
+        val frames = min(requestedFrames.toLong(), totalFrames - framesRead).toInt()
+        val shortsCount = frames * 2
+        val bytesCount = frames * 4
+
+        if (musicBytes.size < bytesCount) musicBytes = ByteArray(bytesCount)
+        if (voiceBytes.size < bytesCount) voiceBytes = ByteArray(bytesCount)
+        if (musicShorts.size < shortsCount) musicShorts = ShortArray(shortsCount)
+        if (voiceShorts.size < shortsCount) voiceShorts = ShortArray(shortsCount)
+        if (destShorts.size < shortsCount) destShorts = ShortArray(shortsCount)
+
+        // Read looping background music chunk
+        val hasMusic = if (musicPcmFile != null && musicPcmFile.length() > 0L) {
+            var offset = 0
+            while (offset < bytesCount) {
+                var stream = musicStream
+                if (stream == null) {
+                    stream = DataInputStream(BufferedInputStream(FileInputStream(musicPcmFile), 65_536))
+                    musicStream = stream
+                }
+                val r = stream.read(musicBytes, offset, bytesCount - offset)
+                if (r <= 0) {
+                    stream.close()
+                    val reopened = DataInputStream(BufferedInputStream(FileInputStream(musicPcmFile), 65_536))
+                    musicStream = reopened
+                    val retry = reopened.read(musicBytes, offset, bytesCount - offset)
+                    if (retry <= 0) break
+                    offset += retry
+                } else {
+                    offset += r
+                }
+            }
+            if (offset < bytesCount) musicBytes.fill(0, offset, bytesCount)
+            ByteBuffer.wrap(musicBytes, 0, bytesCount).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(musicShorts, 0, shortsCount)
+            true
+        } else {
+            false
+        }
+
+        val elapsedMs = (framesRead * 1000L) / ExportPcmAudioMixer.TARGET_SAMPLE_RATE
+        val activeIdx = windows.indexOfFirst { (start, dur) -> elapsedMs >= start && elapsedMs < start + dur }
+            .takeIf { it >= 0 } ?: voicePcmFiles.lastIndex.coerceAtLeast(0)
+        val voiceFile = voicePcmFiles.getOrNull(activeIdx)
+        val hasVoice = if (voiceFile != null) {
+            val stream = voiceStreams[activeIdx]
+                ?: DataInputStream(BufferedInputStream(FileInputStream(voiceFile), 32_768)).also { voiceStreams[activeIdx] = it }
+            var total = 0
+            while (total < bytesCount) {
+                val r = stream.read(voiceBytes, total, bytesCount - total)
+                if (r <= 0) break
+                total += r
+            }
+            if (total > 0) {
+                if (total < bytesCount) voiceBytes.fill(0, total, bytesCount)
+                ByteBuffer.wrap(voiceBytes, 0, bytesCount).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(voiceShorts, 0, shortsCount)
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+
+        val activeDest = if (shortsCount == destShorts.size) destShorts else ShortArray(shortsCount)
+        duckGain = ExportPcmAudioMixer.mixChunk(
+            dest = activeDest,
+            musicChunk = if (hasMusic) musicShorts else null,
+            musicVolume = musicVolume,
+            voiceChunk = if (hasVoice) voiceShorts else null,
+            voiceVolume = 1.0f,
+            currentDuckGain = duckGain,
+            musicEnabled = musicEnabled,
+        )
+
+        ByteBuffer.wrap(outBytes, 0, bytesCount).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(activeDest, 0, shortsCount)
+        framesRead += frames
+        return bytesCount
+    }
+
+    fun close() {
+        runCatching { musicStream?.close() }
+        voiceStreams.forEach { runCatching { it?.close() } }
+    }
+}
+
+/**
+ * High-speed cached renderer for Mind Movie frames:
+ * - Renders warm editorial gradient backdrop + glow + brand mark ONCE into a reusable Bitmap.
+ * - Renders legibility scrim ONCE into a reusable Bitmap.
+ * - Renders affirmation StaticLayout + drop shadow ONCE per slide into a cached Bitmap.
  */
 private class SlideFrameRenderer(
     private val width: Int,
     private val height: Int,
 ) {
-    private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(
-            0f, 0f, width.toFloat(), height.toFloat(),
-            intArrayOf(Color.parseColor("#111116"), Color.parseColor("#1E1B24"), Color.parseColor("#2A2220")),
-            floatArrayOf(0f, 0.58f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = RadialGradient(
-            width * 0.5f, height * 0.42f, max(width, height) * 0.65f,
-            intArrayOf(Color.argb(46, 216, 183, 124), Color.TRANSPARENT),
-            floatArrayOf(0f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-
-    private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        shader = LinearGradient(
-            0f, height * 0.48f, 0f, height.toFloat(),
-            intArrayOf(Color.TRANSPARENT, Color.argb(140, 17, 17, 22), Color.argb(215, 17, 17, 22)),
-            floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP,
-        )
-    }
-
     private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(110, 246, 239, 230) }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = (min(width, height) * 0.0025f).coerceAtLeast(2f)
-        color = Color.argb(72, 216, 183, 124)
+    private val overlayPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val srcRect = Rect()
+    private val dstRect = RectF()
+
+    private val backgroundBitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565).also { bmp ->
+        val c = Canvas(bmp)
+        val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, width.toFloat(), height.toFloat(),
+                intArrayOf(Color.parseColor("#111116"), Color.parseColor("#1E1B24"), Color.parseColor("#2A2220")),
+                floatArrayOf(0f, 0.58f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                width * 0.5f, height * 0.42f, max(width, height) * 0.65f,
+                intArrayOf(Color.argb(46, 216, 183, 124), Color.TRANSPARENT),
+                floatArrayOf(0f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
+        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glow)
+        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(135, 246, 239, 230)
+            textSize = (min(width, height) * 0.022f).coerceAtLeast(18f)
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+            letterSpacing = 0.25f
+        }
+        c.drawText("REVERIE", width / 2f, height * 0.94f, brandPaint)
     }
-    private val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(135, 246, 239, 230)
-        textSize = (min(width, height) * 0.022f).coerceAtLeast(18f)
-        textAlign = Paint.Align.CENTER
-        typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-        letterSpacing = 0.25f
+
+    private val scrimTop = (height * 0.45f).roundToInt()
+    private val scrimBitmap: Bitmap = Bitmap.createBitmap(width, height - scrimTop, Bitmap.Config.ARGB_8888).also { bmp ->
+        val c = Canvas(bmp)
+        val scrim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f, 0f, 0f, bmp.height.toFloat(),
+                intArrayOf(Color.TRANSPARENT, Color.argb(135, 17, 17, 22), Color.argb(210, 17, 17, 22)),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        c.drawRect(0f, 0f, width.toFloat(), bmp.height.toFloat(), scrim)
+        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(145, 246, 239, 230)
+            textSize = (min(width, height) * 0.022f).coerceAtLeast(18f)
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+            letterSpacing = 0.25f
+        }
+        c.drawText("REVERIE", width / 2f, (height * 0.94f) - scrimTop, brandPaint)
     }
+
+    private val celestialOverlayBitmap: Bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { bmp ->
+        val c = Canvas(bmp)
+        val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(115, 246, 239, 230) }
+        repeat(18) { i ->
+            val x = ((i * 73 + 19) % 100) / 100f * width
+            val y = ((i * 41 + 11) % 100) / 100f * height
+            val r = (min(width, height) * (0.0018f + (i % 3) * 0.001f)).coerceAtLeast(1.5f)
+            c.drawCircle(x, y, r, starPaint)
+        }
+        val inset = min(width, height) * 0.08f
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (min(width, height) * 0.0025f).coerceAtLeast(2f)
+            color = Color.argb(72, 216, 183, 124)
+        }
+        c.drawRoundRect(inset, inset, width - inset, height - inset, inset * 0.45f, inset * 0.45f, borderPaint)
+    }
+
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FFF9F2")
         textSize = (min(width, height) * 0.048f).coerceAtLeast(32f)
         typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-        setShadowLayer(12f, 0f, 3f, Color.argb(180, 0, 0, 0))
+        setShadowLayer(10f, 0f, 3f, Color.argb(180, 0, 0, 0))
     }
 
-    private val starCoords: List<Triple<Float, Float, Float>> = List(18) { i ->
-        val x = ((i * 73 + 19) % 100) / 100f * width
-        val y = ((i * 41 + 11) % 100) / 100f * height
-        val r = (min(width, height) * (0.0018f + (i % 3) * 0.001f)).coerceAtLeast(1.5f)
-        Triple(x, y, r)
+    private var cachedAffirmationBitmap: Bitmap? = null
+    private var cachedAffirmationY: Float = 0f
+
+    fun prepareAffirmationBitmap(text: String, hasImage: Boolean) {
+        cachedAffirmationBitmap?.recycle()
+        cachedAffirmationBitmap = null
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+
+        val horizontalPad = (width * 0.1f).roundToInt()
+        val textWidth = (width - horizontalPad * 2).coerceAtLeast(200)
+        val layout = StaticLayout.Builder.obtain(trimmed, 0, trimmed.length, textPaint, textWidth)
+            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setLineSpacing(0f, 1.22f)
+            .setIncludePad(false)
+            .build()
+
+        val padY = 24
+        val bmp = Bitmap.createBitmap(textWidth, (layout.height + padY * 2).coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.translate(0f, padY.toFloat())
+        layout.draw(c)
+        cachedAffirmationBitmap = bmp
+        cachedAffirmationY = if (hasImage) {
+            (height * 0.84f - layout.height - padY).coerceAtLeast(height * 0.16f)
+        } else {
+            (height - bmp.height) / 2f
+        }
     }
 
     fun drawFrame(
         canvas: Canvas,
-        currentSlide: MindMovieSlideItem,
         currentBitmap: Bitmap?,
-        nextSlide: MindMovieSlideItem?,
         nextBitmap: Bitmap?,
         visuals: SlideFrameVisuals,
     ) {
-        // 1. Warm dark editorial backdrop
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glowPaint)
+        // 1. Pre-rendered warm editorial backdrop
+        canvas.drawBitmap(backgroundBitmap, 0f, 0f, null)
 
-        // 2. Current slide image (aspect-ratio-safe Fit + Ken Burns zoom) or celestial card
+        // 2. Current slide bitmap (aspect-ratio-safe Fit + Ken Burns zoom) or cached celestial card
+        val currentAlpha = visuals.imageAlpha * (1f - visuals.crossfadeNextAlpha)
         if (currentBitmap != null && !currentBitmap.isRecycled) {
-            drawSlideBitmap(canvas, currentBitmap, visuals.kenBurnsScale, visuals.imageAlpha * (1f - visuals.crossfadeNextAlpha))
+            drawSlideBitmap(canvas, currentBitmap, visuals.kenBurnsScale, currentAlpha)
         } else {
-            drawCelestialPlaceholder(canvas, visuals.imageAlpha * (1f - visuals.crossfadeNextAlpha))
+            overlayPaint.alpha = (currentAlpha.coerceIn(0f, 1f) * 255f).roundToInt()
+            canvas.drawBitmap(celestialOverlayBitmap, 0f, 0f, overlayPaint)
         }
 
-        // 3. Crossfading next slide image
-        if (nextSlide != null && visuals.crossfadeNextAlpha > 0.01f) {
+        // 3. Crossfading next slide bitmap
+        if (visuals.crossfadeNextAlpha > 0.01f) {
             if (nextBitmap != null && !nextBitmap.isRecycled) {
                 drawSlideBitmap(canvas, nextBitmap, 1.0f, visuals.crossfadeNextAlpha)
             } else {
-                drawCelestialPlaceholder(canvas, visuals.crossfadeNextAlpha)
+                overlayPaint.alpha = (visuals.crossfadeNextAlpha.coerceIn(0f, 1f) * 255f).roundToInt()
+                canvas.drawBitmap(celestialOverlayBitmap, 0f, 0f, overlayPaint)
             }
         }
 
-        // 4. Soft legibility scrim
-        canvas.drawRect(0f, height * 0.45f, width.toFloat(), height.toFloat(), scrimPaint)
+        // 4. Pre-rendered soft legibility scrim + branding
+        canvas.drawBitmap(scrimBitmap, 0f, scrimTop.toFloat(), null)
 
-        // 5. Affirmation text overlay (fades in smoothly)
-        val affirmation = currentSlide.slide.affirmationText.trim()
+        // 5. Pre-rendered cached affirmation text overlay (zero per-frame shadow blur!)
+        val affBmp = cachedAffirmationBitmap
         val overlayAlpha = visuals.affirmationAlpha * (1f - visuals.crossfadeNextAlpha)
-        if (affirmation.isNotEmpty() && overlayAlpha > 0.02f) {
-            textPaint.alpha = (overlayAlpha * 255f).roundToInt().coerceIn(0, 255)
-            val horizontalPad = (width * 0.1f).roundToInt()
-            val textWidth = (width - horizontalPad * 2).coerceAtLeast(200)
-            val layout = StaticLayout.Builder.obtain(affirmation, 0, affirmation.length, textPaint, textWidth)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(0f, 1.22f)
-                .setIncludePad(false)
-                .build()
-
-            val yPos = if (currentBitmap != null) {
-                (height * 0.84f - layout.height).coerceAtLeast(height * 0.16f)
-            } else {
-                (height - layout.height) / 2f
-            }
-
-            canvas.save()
-            canvas.translate(horizontalPad.toFloat(), yPos)
-            layout.draw(canvas)
-            canvas.restore()
+        if (affBmp != null && !affBmp.isRecycled && overlayAlpha > 0.02f) {
+            overlayPaint.alpha = (overlayAlpha.coerceIn(0f, 1f) * 255f).roundToInt()
+            val xPos = (width - affBmp.width) / 2f
+            canvas.drawBitmap(affBmp, xPos, cachedAffirmationY, overlayPaint)
         }
-
-        // 6. Subtle watermark branding
-        canvas.drawText("REVERIE", width / 2f, height * 0.94f, brandPaint)
     }
 
     private fun drawSlideBitmap(canvas: Canvas, bitmap: Bitmap, zoom: Float, alpha: Float) {
@@ -1069,22 +1194,16 @@ private class SlideFrameRenderer(
             zoomScale = zoom,
         )
         imagePaint.alpha = safeAlpha
-        val src = Rect(0, 0, bitmap.width, bitmap.height)
-        val dst = RectF(rect.left, rect.top, rect.right, rect.bottom)
-        canvas.drawBitmap(bitmap, src, dst, imagePaint)
+        srcRect.set(0, 0, bitmap.width, bitmap.height)
+        dstRect.set(rect.left, rect.top, rect.right, rect.bottom)
+        canvas.drawBitmap(bitmap, srcRect, dstRect, imagePaint)
     }
 
-    private fun drawCelestialPlaceholder(canvas: Canvas, alpha: Float) {
-        val safeAlpha = (alpha.coerceIn(0f, 1f) * 255f).roundToInt()
-        if (safeAlpha <= 0) return
-        starPaint.alpha = (safeAlpha * 0.45f).roundToInt()
-        starCoords.forEach { (x, y, r) -> canvas.drawCircle(x, y, r, starPaint) }
-        val inset = min(width, height) * 0.08f
-        borderPaint.alpha = (safeAlpha * 0.35f).roundToInt()
-        canvas.drawRoundRect(
-            inset, inset, width - inset, height - inset,
-            inset * 0.45f, inset * 0.45f,
-            borderPaint,
-        )
+    fun release() {
+        cachedAffirmationBitmap?.recycle()
+        cachedAffirmationBitmap = null
+        backgroundBitmap.recycle()
+        scrimBitmap.recycle()
+        celestialOverlayBitmap.recycle()
     }
 }

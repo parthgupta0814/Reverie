@@ -26,6 +26,7 @@ sealed interface MainUiState {
         val notificationPermissionPrompted: Boolean,
         val themeMode: ThemeMode,
         val uid: String? = null,
+        val isRestoringAccountData: Boolean = false,
     ) : MainUiState
 }
 
@@ -58,7 +59,8 @@ class MainViewModel @Inject constructor(
     val uiState: StateFlow<MainUiState> = combine(
         authFlow,
         observePreferencesUseCase(),
-    ) { account, prefs ->
+        cloudSyncManager.isRestoringAccountData,
+    ) { account, prefs, isRestoring ->
         val signedIn = account.isSignedInAccount
         val completedForCurrentUser = signedIn && prefs.onboardingCompleted &&
             (prefs.onboardingCompletedForUid.isBlank() || prefs.onboardingCompletedForUid == account.uid)
@@ -68,6 +70,7 @@ class MainViewModel @Inject constructor(
             notificationPermissionPrompted = prefs.notificationPermissionPrompted,
             themeMode = prefs.themeMode,
             uid = account.uid,
+            isRestoringAccountData = signedIn && isRestoring,
         )
     }.stateIn(
         scope = viewModelScope,

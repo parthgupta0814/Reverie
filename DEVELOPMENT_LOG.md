@@ -467,3 +467,47 @@
   - Verification: ZIP clean, `apksigner verify` confirms `Missing META-INF/MANIFEST.MF` (genuinely unsigned).
 - **Honest QA Note:** Hardware `MediaCodec`/`MediaMuxer` MP4 export and live Google Sign-In/admin JWT verification require on-device QA (no emulator/device/hardware encoder in this VM).
 
+---
+
+## Milestone 8: Critical Bug Fixes, Cloud Data Restoration & Mind Movie Export Optimization
+
+**Date:** 2026-12-28  
+**Status:** Complete — Built, Tested, Linted, Rules Deployed & Unsigned Release APK Verified
+
+### 1. Part 1 — Voice Note Limit Extended to 2 Minutes (120s)
+- Note: The only 15-second voice note recorder in the codebase is in the Time Capsule letter editor (`CapsuleDateCalculator.MAX_VOICE_RECORDING_MS`).
+- Raised `MAX_VOICE_RECORDING_MS` from `15_000L` to **`120_000L`** and added `formatVoiceDurationMmSs(durationMs)` in `TimeCapsuleModels.kt`.
+- Added `maxDurationMs = 120_000L` and `onMaxDurationReached` auto-stop listener (`MediaRecorder.setMaxDuration` + `OnInfoListener`) in `VoiceoverRecorder.kt`, wired in `CapsuleEditorViewModel.kt`.
+- Updated `CapsuleEditorScreen.kt` to display elapsed & remaining `mm:ss` (`"Recording 00:42 · 01:18 left"`) and `CapsuleDetailScreen.kt` to format duration cleanly.
+- Updated `firestore.rules` (`voiceRecordingDurationMs <= 120000`, immutable `voiceStoragePath`/`voiceStorageUrl` after sealing) and `storage.rules` (`/users/{userId}/timeCapsules/{capsuleId}/{fileName}`, `< 5 MB`, audio).
+
+### 2. Part 2 — Fixed All 3 Ritual Creation Crashes
+- **Root Cause:** `RitualBuilderViewModel` previously ran `savedStateHandle.get<Long>("ritualId")?.takeIf { it > 0L } ?: savedStateHandle.get<String>("ritualId")`. For `"Create Ritual"`, `"+ New"`, and History & Manage `"+"`, `SavedStateHandle["ritualId"]` held default `-1L` (`java.lang.Long`); `.takeIf { it > 0L }` returned `null`, falling into the Elvis branch `get<String>("ritualId")` and throwing **`ClassCastException: java.lang.Long cannot be cast to java.lang.String`**.
+- **Fix:** Added type-safe `SavedStateHandle.readLongArg()` / `readIntArg()` in `core/common/SavedStateArgs.kt`; updated `ReverieRoutes.ritualBuilderRoute(null)` to emit explicit `ritualId=-1`; refactored `RitualBuilderViewModel`, `RitualHistoryViewModel`, and `CapsuleEditorViewModel` to use `readLongArg`; added `isLoadingExisting`, `isDeleting`, error banner, and duplicate-submit guards in `RitualBuilderViewModel` / `RitualBuilderScreen`.
+
+### 3. Part 3 — Mind Movie MP4 Export Duration Fix (`327:27:15`) & Speed Optimization
+- **Root Cause:** `Surface.unlockCanvasAndPost(canvas)` stamps H.264 encoded video buffers with **`CLOCK_MONOTONIC` (`System.nanoTime()` device uptime)** (~13.6 days = `327:27:15`). Muxed with 0-based AAC audio PTS, `MediaMuxer` emitted corrupted MP4 duration metadata.
+- **Duration Fix:** Added `ExportTimestampNormalizer` (0-based strictly monotonic video PTS + clamped/truncated audio PTS) and `ExportDurationValidator` (`MediaMetadataRetriever` check) in `MindMovieExportModels.kt`; set `KEY_MAX_B_FRAMES = 0` (API 29+) and rewrote every muxed sample PTS in `MindMovieMp4Exporter.kt`. Added verified duration readout in `BoardDetailScreen.kt` export success dialog.
+- **Performance Optimizations:** Pre-rendered warm gradient backdrop, scrim, and celestial overlay once; pre-rendered affirmation `StaticLayout` + shadow once per slide (eliminating per-frame software blur); pre-scaled slide bitmaps once on load (max 2 in memory); skipped audio resampling when already 44.1 kHz stereo; replaced giant `mixed.pcm` temp file with on-the-fly `StreamingPcmAudioSource` directly feeding the AAC encoder.
+
+### 4. Part 4 — Complete Firebase Cloud Data Restoration & Best Streak
+- Added `getAllOnce()` on `RitualSessionDao` & `RitualEntryDao` and `RitualProgressCalculator.calculateLongestStreakDays()`. Exposed `longestStreakDays` in `RitualsViewModel` / `RitualsScreen` (`"Streak · Best Xd"`).
+- Upgraded `FirestoreSyncService.kt` with strict `>` timestamp conflict resolution (preventing seeded local `369 Scripting` from overwriting newer cloud rituals), full bidirectional sync of `ritualSessions` + `entries`, `VisionSlideEntity` restoration from `slidesMetaJson`, and graceful `FirebaseStorage` upload/download for Time Capsule `.m4a` voice notes (plus cleanup in `deleteAllUserCloudData`).
+- Added `isRestoringAccountData: StateFlow<Boolean>` in `CloudSyncManager`, `MainViewModel`, `MainActivity`, and `ReverieNavHost` displaying `LoadingState("Restoring your Reverie space...")` before Onboarding or empty Rituals can flash.
+- **Deployed `firestore.rules` live** to `cloud.firestore/reverie-db`: ruleset **`projects/smurfy-computer-df38q/rulesets/9085fee3-9e41-4acf-8e1d-bb55cce1065e`**.
+
+### 5. Part 5 — Profile Photo Full-Screen Viewer & Interactive Circular Crop
+- **Root Cause:** `SettingsScreen.kt` bound `onClick = onPickAvatar` directly to the profile avatar container.
+- **Fix:** Tapping the profile photo now opens a dedicated dark `#111116` **Full-Screen Photo Viewer** (`ContentScale.Fit`, close button, `"Change Photo"` / `"Add Photo"` action inside). Separate `"Change photo"` / `"Add photo"` button and camera badge open the gallery picker, followed by an **interactive circular Crop & Preview dialog** (drag-to-pan + `1.0×`–`2.5×` zoom slider). Updated `ProfileAvatarManager.kt` (`preparePreviewFile` full aspect ratio + `cropAndSaveAvatar`) and `SettingsViewModel.kt`.
+
+### 6. Build, Test, Lint & Unsigned Release APK Verification
+- **Added `Milestone8BugFixesAndOptimizationTest.kt` (7/7):** 120s voice limits & `mm:ss` formatting, `SavedStateHandle.readLongArg`/`readIntArg`, `ritualBuilderRoute(null)`, `ExportTimestampNormalizer` 0-based monotonic video PTS & audio truncation, `ExportDurationValidator` rejecting `327:27:15`, and `calculateLongestStreakDays`.
+- **Compile fixes caught & resolved during verification:** Added `actualDurationMs: Long = 0L` on `MindMovieExportState.Success`; supplied `intentionText = ""` and `mindfulMinutes = 0` in `Milestone8BugFixesAndOptimizationTest.kt`.
+- **`testDebugUnitTest`:** **97/97 PASSED** (`0` failures, `0` errors, `0` skipped).
+- **`lintDebug` & `lintVitalRelease`:** PASS (`0` errors, `78` warnings).
+- **`assembleRelease` (unsigned):** PASS — `app/build/outputs/apk/release/app-release-unsigned.apk`
+  - Package: `com.parth.reverie` (`versionCode = 2`, `versionName = "0.6.1"`, `minSdk = 26`, `targetSdk = 35`)
+  - Size: **`3,679,547 bytes`**
+  - SHA-256: `7032b7af231a8318eb5e6dc06346a932371a10fd5ad1e3d846426e19a7801b43`
+  - Verification: ZIP clean, `apksigner verify` confirms `Missing META-INF/MANIFEST.MF`, zero signing files in `META-INF/` (genuinely unsigned).
+- **Honest Limitations:** No Android emulator/hardware encoders in this VM for live `MediaCodec`/`MediaMuxer` export verification across device chipsets. Firebase Storage bucket `gs://smurfy-computer-df38q.firebasestorage.app` still returns `404` (not yet enabled in Firebase Console), so voice note Storage calls degrade gracefully without crashing until provisioned.

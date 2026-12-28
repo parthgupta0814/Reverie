@@ -136,13 +136,23 @@ class SettingsViewModel @Inject constructor(
         feedback.update { it.copy(avatarPreviewPath = null) }
     }
 
-    fun saveAvatarPreview() {
+    fun saveAvatarPreview(
+        zoom: Float = 1f,
+        offsetXFrac: Float = 0f,
+        offsetYFrac: Float = 0f,
+    ) {
         val preview = feedback.value.avatarPreviewPath ?: return
         val uid = authService.currentState.uid ?: return
         val currentPrefs = uiState.value.preferences
         viewModelScope.launch {
             feedback.update { it.copy(isSavingProfile = true, errorMessage = null, statusMessage = null) }
-            avatarManager.saveAndUploadAvatar(preview, uid).fold(
+            avatarManager.cropAndSaveAvatar(
+                previewPath = preview,
+                uid = uid,
+                zoom = zoom,
+                offsetXFrac = offsetXFrac,
+                offsetYFrac = offsetYFrac,
+            ).fold(
                 onSuccess = { saved ->
                     saveUserProfileUseCase(
                         displayName = currentPrefs.userName,

@@ -83,7 +83,14 @@ data class CapsuleReply(
  * Always computes countdowns strictly from stored UTC epoch timestamps — never in-memory counters.
  */
 object CapsuleDateCalculator {
-    const val MAX_VOICE_RECORDING_MS = 15_000L
+    const val MAX_VOICE_RECORDING_MS = 120_000L
+
+    fun formatVoiceDurationMmSs(durationMs: Long): String {
+        val totalSec = (durationMs / 1000L).coerceAtLeast(0L)
+        val mins = totalSec / 60L
+        val secs = totalSec % 60L
+        return "%02d:%02d".format(mins, secs)
+    }
     const val DEFAULT_OPEN_HOUR = 9
     const val DEFAULT_OPEN_MINUTE = 0
     private const val MILLIS_PER_MINUTE = 60_000L

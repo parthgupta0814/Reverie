@@ -417,8 +417,13 @@ fun BoardDetailScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onBackground,
                         )
+                        val durationLabel = if (exportState.actualDurationMs > 0L) {
+                            "${DateUtils.formatCountdown(exportState.actualDurationMs / 1000L)} · "
+                        } else {
+                            ""
+                        }
                         Text(
-                            text = "${exportState.resolutionLabel} · ${ExportFileNameHelper.formatBytes(exportState.fileSizeBytes)}",
+                            text = "${durationLabel}${exportState.resolutionLabel} · ${ExportFileNameHelper.formatBytes(exportState.fileSizeBytes)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

@@ -558,7 +558,7 @@ fun CapsuleEditorScreen(
 
             Spacer(modifier = Modifier.height(ReverieSpacing.lg))
 
-            // Optional 15s Voice Recording card
+            // Optional 2-minute (120s) Voice Recording card
             AppCard(
                 modifier = Modifier.fillMaxWidth(),
                 containerColor = extended.secondaryBackground,
@@ -579,14 +579,15 @@ fun CapsuleEditorScreen(
                         Text(
                             text = when {
                                 uiState.isRecording -> {
-                                    val sec = (uiState.recordingElapsedMs / 1000L).coerceAtMost(15L)
-                                    "Recording... ${sec}s / 15s"
+                                    val elapsed = uiState.recordingElapsedMs.coerceIn(0L, CapsuleDateCalculator.MAX_VOICE_RECORDING_MS)
+                                    val remaining = (CapsuleDateCalculator.MAX_VOICE_RECORDING_MS - elapsed).coerceAtLeast(0L)
+                                    "Recording ${CapsuleDateCalculator.formatVoiceDurationMmSs(elapsed)} · ${CapsuleDateCalculator.formatVoiceDurationMmSs(remaining)} left"
                                 }
                                 uiState.voiceRecordingPath != null -> {
-                                    val sec = (uiState.voiceRecordingDurationMs / 1000L).coerceAtLeast(1L)
-                                    "Recorded (${sec}s)"
+                                    val dur = uiState.voiceRecordingDurationMs.coerceAtLeast(1_000L)
+                                    "Recorded (${CapsuleDateCalculator.formatVoiceDurationMmSs(dur)})"
                                 }
-                                else -> "Up to 15 seconds saved privately"
+                                else -> "Up to 2 minutes (120s) saved & synced"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (uiState.isRecording) extended.accent else MaterialTheme.colorScheme.onSurfaceVariant,

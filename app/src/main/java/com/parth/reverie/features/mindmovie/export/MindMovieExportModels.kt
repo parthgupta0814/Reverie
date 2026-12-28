@@ -61,6 +61,7 @@ sealed interface MindMovieExportState {
         val resolutionLabel: String,
         val fileSizeBytes: Long,
         val orientation: MindMovieOrientation,
+        val actualDurationMs: Long = 0L,
     ) : MindMovieExportState
 
     data class Error(val message: String) : MindMovieExportState
@@ -318,5 +319,57 @@ object ExportFileNameHelper {
         bytes >= 1_048_576L -> "%.1f MB".format(bytes / 1_048_576.0)
         bytes >= 1_024L -> "%.0f KB".format(bytes / 1_024.0)
         else -> "$bytes B"
+    }
+}
+
+/**
+ * Generates deterministic, strictly monotonic 0-based presentation timestamps (in microseconds)
+ * for MediaMuxer. Prevents Android Surface.unlockCanvasAndPost()'s CLOCK_MONOTONIC uptime
+ * timestamps (e.g., 327:27:15) from corrupting MP4 container duration metadata.
+ */
+class ExportTimestampNormalizer(
+    private val fps: Int,
+    private val totalDurationUs: Long,
+) {
+    val frameDurationUs: Long = 1_000_000L / fps.coerceAtLeast(1)
+    private var videoFramesWritten: Long = 0L
+    private var lastVideoPtsUs: Long = -1L
+    private var lastAudioPtsUs: Long = -1L
+
+    fun nextVideoPtsUs(): Long {
+        val raw = (videoFramesWritten * frameDurationUs).coerceAtMost(totalDurationUs.coerceAtLeast(0L))
+        val safe = if (raw <= lastVideoPtsUs) lastVideoPtsUs + 1L else raw
+        lastVideoPtsUs = safe
+        videoFramesWritten++
+        return safe
+    }
+
+    /**
+     * Returns normalized monotonic audio PTS or null if the audio sample exceeds the video timeline.
+     */
+    fun normalizeAudioPtsUs(rawEncoderPtsUs: Long): Long? {
+        if (totalDurationUs > 0L && rawEncoderPtsUs > totalDurationUs + 50_000L) {
+            return null
+        }
+        val clamped = rawEncoderPtsUs.coerceIn(0L, totalDurationUs.coerceAtLeast(0L))
+        val safe = if (clamped <= lastAudioPtsUs) lastAudioPtsUs + 1L else clamped
+        if (totalDurationUs > 0L && safe > totalDurationUs + 50_000L) {
+            return null
+        }
+        lastAudioPtsUs = safe
+        return safe
+    }
+}
+
+object ExportDurationValidator {
+    /**
+     * Validates that the exported MP4 duration is sane and matches expected slide duration
+     * within a reasonable tolerance (rejecting corrupted CLOCK_MONOTONIC uptime durations).
+     */
+    fun isDurationValid(actualDurationMs: Long, expectedDurationMs: Long): Boolean {
+        if (actualDurationMs <= 0L || expectedDurationMs <= 0L) return false
+        val maxAllowedMs = expectedDurationMs + maxOf(3_000L, (expectedDurationMs * 0.25).toLong())
+        val minAllowedMs = (expectedDurationMs * 0.5).toLong().coerceAtLeast(500L)
+        return actualDurationMs in minAllowedMs..maxAllowedMs
     }
 }

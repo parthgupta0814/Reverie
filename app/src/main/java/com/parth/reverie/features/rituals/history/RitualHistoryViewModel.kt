@@ -10,6 +10,7 @@ import com.parth.reverie.domain.repositories.RitualRepository
 import com.parth.reverie.domain.usecases.DeleteRitualUseCase
 import com.parth.reverie.domain.usecases.SaveAndScheduleRitualUseCase
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.parth.reverie.core.common.readLongArg
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -36,9 +37,7 @@ class RitualHistoryViewModel @Inject constructor(
     private val deleteRitualUseCase: DeleteRitualUseCase,
 ) : ViewModel() {
 
-    private val initialId: Long = savedStateHandle.get<Long>("ritualId")
-        ?: savedStateHandle.get<String>("ritualId")?.toLongOrNull()
-        ?: -1L
+    private val initialId: Long = savedStateHandle.readLongArg("ritualId", -1L)
 
     private val selectedId = MutableStateFlow(initialId)
 

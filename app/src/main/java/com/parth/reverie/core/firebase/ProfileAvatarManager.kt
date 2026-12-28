@@ -79,14 +79,35 @@ class ProfileAvatarManager @Inject constructor(
             if (!copied || tempIn.length() == 0L) return@withContext null
 
             val rotation = readExifRotationDegrees(tempIn)
-            val square = decodeCenterSquare(tempIn, targetSize = 384, rotationDegrees = rotation)
-                ?: return@withContext null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(tempIn.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+            val opts = BitmapFactory.Options().apply {
+                inSampleSize = BitmapSampleCalculator.calculateInSampleSize(bounds.outWidth, bounds.outHeight, 1024)
+            }
+            val raw = BitmapFactory.decodeFile(tempIn.absolutePath, opts) ?: return@withContext null
+            val rotated = if (rotation != 0) {
+                val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
+                Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true).also {
+                    if (it !== raw) raw.recycle()
+                }
+            } else {
+                raw
+            }
+            val (tw, th) = BitmapSampleCalculator.scaleToMaxEdge(rotated.width, rotated.height, 1024)
+            val sized = if (tw < rotated.width || th < rotated.height) {
+                Bitmap.createScaledBitmap(rotated, tw, th, true).also {
+                    if (it !== rotated) rotated.recycle()
+                }
+            } else {
+                rotated
+            }
             try {
                 FileOutputStream(previewOut).use { out ->
-                    square.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                    sized.compress(Bitmap.CompressFormat.JPEG, 88, out)
                 }
             } finally {
-                square.recycle()
+                sized.recycle()
             }
             previewOut.absolutePath
         } catch (_: Exception) {
@@ -94,6 +115,54 @@ class ProfileAvatarManager @Inject constructor(
             null
         } finally {
             tempIn.delete()
+        }
+    }
+
+    suspend fun cropAndSaveAvatar(
+        previewPath: String,
+        uid: String,
+        zoom: Float = 1f,
+        offsetXFrac: Float = 0f,
+        offsetYFrac: Float = 0f,
+    ): Result<ProcessedAvatar> = withContext(Dispatchers.IO) {
+        runCatching {
+            val source = File(previewPath)
+            require(source.exists() && source.length() > 0L) { "Selected image could not be read." }
+            val croppedTemp = File(context.cacheDir, "avatar_cropped_${uid.ifBlank { "user" }}.jpg")
+            val decoded = BitmapFactory.decodeFile(source.absolutePath)
+                ?: error("Could not decode selected photo.")
+            try {
+                val baseSide = min(decoded.width, decoded.height).toFloat()
+                val safeZoom = zoom.coerceIn(1f, 3f)
+                val cropSide = (baseSide / safeZoom).toInt().coerceIn(1, min(decoded.width, decoded.height))
+                val maxShiftX = ((decoded.width - cropSide) / 2f).coerceAtLeast(0f)
+                val maxShiftY = ((decoded.height - cropSide) / 2f).coerceAtLeast(0f)
+                val centerX = decoded.width / 2f - offsetXFrac.coerceIn(-1f, 1f) * maxShiftX
+                val centerY = decoded.height / 2f - offsetYFrac.coerceIn(-1f, 1f) * maxShiftY
+                val left = (centerX - cropSide / 2f).toInt().coerceIn(0, (decoded.width - cropSide).coerceAtLeast(0))
+                val top = (centerY - cropSide / 2f).toInt().coerceIn(0, (decoded.height - cropSide).coerceAtLeast(0))
+
+                val cropped = Bitmap.createBitmap(decoded, left, top, cropSide, cropSide)
+                val finalBmp = if (cropSide > 512) {
+                    Bitmap.createScaledBitmap(cropped, 512, 512, true).also {
+                        if (it !== cropped) cropped.recycle()
+                    }
+                } else {
+                    cropped
+                }
+                try {
+                    FileOutputStream(croppedTemp).use { out ->
+                        finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                    }
+                } finally {
+                    finalBmp.recycle()
+                }
+            } finally {
+                decoded.recycle()
+            }
+            val result = saveAndUploadAvatar(croppedTemp.absolutePath, uid)
+            runCatching { croppedTemp.delete() }
+            result.getOrThrow()
         }
     }
 

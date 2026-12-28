@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.parth.reverie.core.common.DateUtils
 import com.parth.reverie.core.common.TimeProvider
+import com.parth.reverie.core.common.readLongArg
 import com.parth.reverie.domain.models.DayOfWeekMask
 import com.parth.reverie.domain.models.Ritual
 import com.parth.reverie.domain.models.RitualType
@@ -40,7 +41,9 @@ data class RitualBuilderUiState(
     val isEnabled: Boolean = true,
     val ritualType: RitualType = RitualType.CUSTOM,
     val validationError: String? = null,
+    val isLoadingExisting: Boolean = false,
     val isSaving: Boolean = false,
+    val isDeleting: Boolean = false,
     val isSaved: Boolean = false,
     val isDeleted: Boolean = false,
 )
@@ -54,13 +57,13 @@ class RitualBuilderViewModel @Inject constructor(
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
-    private val editId: Long? = savedStateHandle.get<Long>("ritualId")?.takeIf { it > 0L }
-        ?: savedStateHandle.get<String>("ritualId")?.toLongOrNull()?.takeIf { it > 0L }
+    private val editId: Long? = savedStateHandle.readLongArg("ritualId", -1L).takeIf { it > 0L }
 
     private val _uiState = MutableStateFlow(
         RitualBuilderUiState(
             ritualId = editId,
             startDateIso = DateUtils.formatIsoDate(timeProvider.today()),
+            isLoadingExisting = editId != null,
         ),
     )
     val uiState: StateFlow<RitualBuilderUiState> = _uiState.asStateFlow()
@@ -68,7 +71,11 @@ class RitualBuilderViewModel @Inject constructor(
     init {
         if (editId != null) {
             viewModelScope.launch {
-                val existing = ritualRepository.getRitualById(editId) ?: return@launch
+                val existing = ritualRepository.getRitualById(editId)
+                if (existing == null) {
+                    _uiState.update { it.copy(isLoadingExisting = false, validationError = "Ritual not found.") }
+                    return@launch
+                }
                 val plans = existing.sessionPlans()
                 _uiState.update {
                     it.copy(
@@ -88,6 +95,7 @@ class RitualBuilderViewModel @Inject constructor(
                         endDateIso = existing.endDateIso.orEmpty(),
                         isEnabled = existing.isEnabled,
                         ritualType = existing.ritualType,
+                        isLoadingExisting = false,
                     )
                 }
             }
@@ -180,6 +188,7 @@ class RitualBuilderViewModel @Inject constructor(
 
     fun onSave() {
         val s = _uiState.value
+        if (s.isSaving || s.isDeleting) return
         val sessions = s.sessionsPerDayText.toIntOrNull() ?: 0
         val defaultReps = s.repetitionsPerSessionText.toIntOrNull() ?: 0
         val perSessionReps = s.sessionRepetitionsText.take(sessions.coerceAtLeast(1)).map { it.toIntOrNull() ?: 0 }
@@ -213,36 +222,59 @@ class RitualBuilderViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true, validationError = null) }
-            val ritual = Ritual(
-                id = s.ritualId ?: 0L,
-                title = s.title.trim(),
-                description = s.description.trim(),
-                scheduledTimeOfDay = "MORNING",
-                durationMinutes = 5,
-                isEnabled = s.isEnabled,
-                ritualType = s.ritualType,
-                promptText = s.promptText.trim(),
-                affirmationText = s.affirmationText.trim(),
-                repetitionsPerSession = defaultReps,
-                sessionsPerDay = sessions,
-                sessionNamesCsv = names.joinToString("|"),
-                sessionRepetitionsCsv = perSessionReps.joinToString(","),
-                scheduleDaysMask = s.scheduleDaysMask,
-                reminderEnabled = s.reminderEnabled,
-                reminderTimesCsv = times.joinToString(","),
-                startDateIso = s.startDateIso.trim(),
-                endDateIso = s.endDateIso.trim().ifBlank { null },
-            )
-            saveAndScheduleRitualUseCase(ritual)
-            _uiState.update { it.copy(isSaving = false, isSaved = true) }
+            try {
+                val ritual = Ritual(
+                    id = s.ritualId ?: 0L,
+                    title = s.title.trim(),
+                    description = s.description.trim(),
+                    scheduledTimeOfDay = "MORNING",
+                    durationMinutes = 5,
+                    isEnabled = s.isEnabled,
+                    ritualType = s.ritualType,
+                    promptText = s.promptText.trim(),
+                    affirmationText = s.affirmationText.trim(),
+                    repetitionsPerSession = defaultReps,
+                    sessionsPerDay = sessions,
+                    sessionNamesCsv = names.joinToString("|"),
+                    sessionRepetitionsCsv = perSessionReps.joinToString(","),
+                    scheduleDaysMask = s.scheduleDaysMask,
+                    reminderEnabled = s.reminderEnabled,
+                    reminderTimesCsv = times.joinToString(","),
+                    startDateIso = s.startDateIso.trim(),
+                    endDateIso = s.endDateIso.trim().ifBlank { null },
+                )
+                saveAndScheduleRitualUseCase(ritual)
+                _uiState.update { it.copy(isSaving = false, isSaved = true) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isSaving = false,
+                        validationError = e.message?.takeIf { m -> m.isNotBlank() }
+                            ?: "Could not save ritual. Please try again.",
+                    )
+                }
+            }
         }
     }
 
     fun onDelete() {
-        val id = _uiState.value.ritualId ?: return
+        val s = _uiState.value
+        val id = s.ritualId ?: return
+        if (s.isDeleting || s.isSaving) return
         viewModelScope.launch {
-            deleteRitualUseCase(id)
-            _uiState.update { it.copy(isDeleted = true) }
+            _uiState.update { it.copy(isDeleting = true, validationError = null) }
+            try {
+                deleteRitualUseCase(id)
+                _uiState.update { it.copy(isDeleting = false, isDeleted = true) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        isDeleting = false,
+                        validationError = e.message?.takeIf { m -> m.isNotBlank() }
+                            ?: "Could not delete ritual. Please try again.",
+                    )
+                }
+            }
         }
     }
 }

@@ -87,6 +87,9 @@ interface RitualSessionDao {
     @Query("SELECT * FROM ritual_sessions WHERE id = :sessionId LIMIT 1")
     suspend fun getById(sessionId: Long): RitualSessionEntity?
 
+    @Query("SELECT * FROM ritual_sessions ORDER BY dateIso DESC, id DESC")
+    suspend fun getAllOnce(): List<RitualSessionEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(session: RitualSessionEntity): Long
 
@@ -142,6 +145,9 @@ interface RitualSessionDao {
 interface RitualEntryDao {
     @Query("SELECT * FROM ritual_entries WHERE sessionId = :sessionId ORDER BY repetitionNumber ASC, createdAtEpochMs ASC")
     fun observeBySession(sessionId: Long): Flow<List<RitualEntryEntity>>
+
+    @Query("SELECT * FROM ritual_entries ORDER BY createdAtEpochMs ASC")
+    suspend fun getAllOnce(): List<RitualEntryEntity>
 
     @Query(
         "SELECT e.* FROM ritual_entries e " +

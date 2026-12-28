@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
                         isAuthenticated = state.isAuthenticated,
                         onboardingCompleted = state.onboardingCompleted,
                         notificationPermissionPrompted = state.notificationPermissionPrompted,
+                        isRestoringAccountData = state.isRestoringAccountData,
                         onNotificationPermissionResult = mainViewModel::enableNotificationsIfGranted,
                     )
                 }

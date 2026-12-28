@@ -55,12 +55,21 @@ fun ReverieApp(
     isAuthenticated: Boolean,
     onboardingCompleted: Boolean,
     notificationPermissionPrompted: Boolean = true,
+    isRestoringAccountData: Boolean = false,
     onNotificationPermissionResult: (Boolean) -> Unit = {},
     navController: NavHostController = rememberNavController(),
 ) {
     // Hard authentication gate: unauthenticated users can NEVER access or back-navigate into app screens
     if (!isAuthenticated) {
         AuthRoute()
+        return
+    }
+
+    // Restore cloud profile, rituals, streaks, journal, and capsules BEFORE showing Onboarding or empty states
+    if (isRestoringAccountData) {
+        com.parth.reverie.core.designsystem.components.LoadingState(
+            message = "Restoring your Reverie space...",
+        )
         return
     }
 

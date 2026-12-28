@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.parth.reverie.core.audio.VoiceoverRecorder
 import com.parth.reverie.core.common.TimeProvider
+import com.parth.reverie.core.common.readLongArg
 import com.parth.reverie.core.notifications.TimeCapsuleNotificationScheduler
 import com.parth.reverie.domain.models.CapsuleDateCalculator
 import com.parth.reverie.domain.models.CapsuleDurationPreset
@@ -65,9 +66,7 @@ class CapsuleEditorViewModel @Inject constructor(
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
-    private val argCapsuleId: Long = savedStateHandle.get<Long>("capsuleId")
-        ?: savedStateHandle.get<String>("capsuleId")?.toLongOrNull()
-        ?: -1L
+    private val argCapsuleId: Long = savedStateHandle.readLongArg("capsuleId", -1L)
 
     private val _uiState = MutableStateFlow(CapsuleEditorUiState())
     val uiState: StateFlow<CapsuleEditorUiState> = _uiState.asStateFlow()
@@ -178,7 +177,12 @@ class CapsuleEditorViewModel @Inject constructor(
     fun startVoiceRecording() {
         stopPreviewPlayback()
         if (_uiState.value.isRecording) return
-        val started = voiceoverRecorder.startRecording()
+        val started = voiceoverRecorder.startRecording(
+            maxDurationMs = CapsuleDateCalculator.MAX_VOICE_RECORDING_MS,
+            onMaxDurationReached = {
+                viewModelScope.launch { stopVoiceRecording() }
+            },
+        )
         if (started.isFailure) {
             _uiState.update {
                 it.copy(validationMessage = "Couldn't start microphone recording. Please check permissions.")

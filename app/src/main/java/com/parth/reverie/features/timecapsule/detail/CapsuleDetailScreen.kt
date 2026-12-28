@@ -477,9 +477,9 @@ fun CapsuleDetailScreen(
                                             style = MaterialTheme.typography.titleSmall,
                                             color = MaterialTheme.colorScheme.onBackground,
                                         )
-                                        val sec = (capsule.voiceRecordingDurationMs / 1000L).coerceAtLeast(1L)
+                                        val dur = capsule.voiceRecordingDurationMs.coerceAtLeast(1_000L)
                                         Text(
-                                            text = "${sec}s recording",
+                                            text = "${com.parth.reverie.domain.models.CapsuleDateCalculator.formatVoiceDurationMmSs(dur)} recording",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )

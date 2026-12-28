@@ -68,6 +68,32 @@ object RitualProgressCalculator {
         }
         return streak
     }
+
+    /**
+     * Calculates the longest consecutive day streak across all historical DailyProgress records.
+     */
+    fun calculateLongestStreakDays(
+        progressRecords: List<DailyProgress>,
+    ): Int {
+        val sortedDates = progressRecords
+            .filter { it.totalRitualsCount > 0 && it.completedRitualsCount >= it.totalRitualsCount }
+            .mapNotNull { DateUtils.parseIsoDate(it.dateIso) }
+            .distinct()
+            .sorted()
+
+        if (sortedDates.isEmpty()) return 0
+        var longest = 1
+        var current = 1
+        for (i in 1 until sortedDates.size) {
+            if (sortedDates[i] == sortedDates[i - 1].plusDays(1)) {
+                current++
+                if (current > longest) longest = current
+            } else {
+                current = 1
+            }
+        }
+        return longest
+    }
 }
 
 object RitualValidator {

@@ -278,12 +278,12 @@ fun RitualsScreen(
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = if (uiState.streakDays == 1) "1 day" else "${uiState.streakDays} day",
+                        text = if (uiState.streakDays == 1) "1 day" else "${uiState.streakDays} days",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = "Streak",
+                        text = if (uiState.longestStreakDays > 0) "Streak · Best ${uiState.longestStreakDays}d" else "Streak",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

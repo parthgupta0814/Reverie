@@ -62,6 +62,11 @@ fun RitualBuilderRoute(
         if (uiState.isSaved || uiState.isDeleted) onBack()
     }
 
+    if (uiState.isLoadingExisting) {
+        com.parth.reverie.core.designsystem.components.LoadingState()
+        return
+    }
+
     RitualBuilderScreen(
         uiState = uiState,
         onBack = onBack,

@@ -282,7 +282,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'title', 'lifeNowText', 'goalsText', 'body',
           'presetType', 'unlockAtEpochMs', 'status', 'openingZoneId',
-          'hasVoiceNote', 'voiceRecordingDurationMs',
+          'hasVoiceNote', 'voiceRecordingDurationMs', 'voiceStoragePath', 'voiceStorageUrl',
           'sealedAtEpochMs', 'openedAtEpochMs',
           'createdAtEpochMs', 'updatedAtEpochMs', 'version'
         ])
@@ -299,9 +299,46 @@ service cloud.firestore {
         && (!('presetType' in data) || data.presetType in ['DAYS_7', 'DAYS_30', 'DAYS_90', 'YEAR_1', 'CUSTOM'])
         && isOptionalString(data, 'openingZoneId', 64)
         && isOptionalBool(data, 'hasVoiceNote')
-        && isOptionalIntBounded(data, 'voiceRecordingDurationMs', 0, 15000)
+        && isOptionalIntBounded(data, 'voiceRecordingDurationMs', 0, 120000)
+        && isOptionalString(data, 'voiceStoragePath', 500)
+        && isOptionalString(data, 'voiceStorageUrl', 1000)
         && isOptionalIntMin(data, 'sealedAtEpochMs', 0)
         && isOptionalIntMin(data, 'openedAtEpochMs', 0);
+    }
+
+    function isValidRitualSession(data) {
+      return data.keys().hasAll(['id', 'ritualId', 'dateIso', 'status', 'sessionIndex', 'sessionName', 'targetRepetitions', 'completedRepetitions', 'updatedAtEpochMs'])
+        && data.keys().hasOnly([
+          'id', 'ritualId', 'dateIso', 'status', 'sessionIndex', 'sessionName',
+          'targetRepetitions', 'completedRepetitions', 'affirmationSnapshot', 'draftText',
+          'startedAtEpochMs', 'completedAtEpochMs', 'durationSeconds', 'updatedAtEpochMs'
+        ])
+        && data.id is int && data.id >= 0
+        && data.ritualId is int && data.ritualId >= 0
+        && isValidString(data.dateIso, 20)
+        && data.status in ['NOT_STARTED', 'IN_PROGRESS', 'PAUSED', 'COMPLETED', 'SKIPPED']
+        && data.sessionIndex is int && data.sessionIndex >= 0 && data.sessionIndex <= 24
+        && isValidString(data.sessionName, 100)
+        && data.targetRepetitions is int && data.targetRepetitions >= 0 && data.targetRepetitions <= 1000
+        && data.completedRepetitions is int && data.completedRepetitions >= 0 && data.completedRepetitions <= 1000
+        && isOptionalString(data, 'affirmationSnapshot', 2000)
+        && isOptionalString(data, 'draftText', 5000)
+        && isOptionalIntMin(data, 'startedAtEpochMs', 0)
+        && isOptionalIntMin(data, 'completedAtEpochMs', 0)
+        && isOptionalIntBounded(data, 'durationSeconds', 0, 86400)
+        && data.updatedAtEpochMs is int && data.updatedAtEpochMs >= 0;
+    }
+
+    function isValidRitualEntry(data, sessionIdPath) {
+      return sessionIdPath.matches('^[0-9]+$')
+        && data.keys().hasAll(['id', 'sessionId', 'promptText', 'responseText', 'repetitionNumber', 'createdAtEpochMs'])
+        && data.keys().hasOnly(['id', 'sessionId', 'promptText', 'responseText', 'repetitionNumber', 'createdAtEpochMs'])
+        && data.id is int && data.id >= 0
+        && data.sessionId is int && data.sessionId == int(sessionIdPath)
+        && isValidString(data.promptText, 2000)
+        && isValidString(data.responseText, 10000)
+        && data.repetitionNumber is int && data.repetitionNumber >= 1 && data.repetitionNumber <= 1000
+        && data.createdAtEpochMs is int && data.createdAtEpochMs >= 0;
     }
 
     function isValidCapsuleStatusTransition(oldStatus, newStatus, unlockAtEpochMs) {
@@ -405,7 +442,8 @@ service cloud.firestore {
             || areImmutableFieldsUnchanged([
               'id', 'title', 'lifeNowText', 'goalsText', 'body',
               'presetType', 'unlockAtEpochMs', 'openingZoneId',
-              'hasVoiceNote', 'voiceRecordingDurationMs', 'sealedAtEpochMs', 'createdAtEpochMs'
+              'hasVoiceNote', 'voiceRecordingDurationMs', 'voiceStoragePath', 'voiceStorageUrl',
+              'sealedAtEpochMs', 'createdAtEpochMs'
             ])
           )
           && (
@@ -420,6 +458,22 @@ service cloud.firestore {
           allow create: if isOwner(userId)
             && isValidCapsuleReply(request.resource.data, capsuleId)
             && exists(/databases/$(database)/documents/users/$(userId)/timeCapsules/$(capsuleId));
+          allow update: if false;
+        }
+      }
+
+      // Full ritual completion history & repetition entries (owner-only; admin has ZERO access)
+      match /ritualSessions/{sessionId} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidRitualSession(request.resource.data);
+        allow update: if isOwner(userId)
+          && isValidRitualSession(request.resource.data)
+          && areImmutableFieldsUnchanged(['id', 'ritualId', 'dateIso']);
+
+        match /entries/{entryId} {
+          allow get, list, delete: if isOwner(userId);
+          allow create: if isOwner(userId)
+            && isValidRitualEntry(request.resource.data, sessionId);
           allow update: if false;
         }
       }

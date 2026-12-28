@@ -1,5 +1,6 @@
 package com.parth.reverie.features.settings
 
+import android.graphics.BitmapFactory
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
@@ -9,8 +10,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.AlertDialog
@@ -55,16 +60,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -134,7 +148,9 @@ fun SettingsRoute(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
             )
         },
-        onSaveAvatarPreview = viewModel::saveAvatarPreview,
+        onSaveAvatarPreview = { zoom, offX, offY ->
+            viewModel.saveAvatarPreview(zoom = zoom, offsetXFrac = offX, offsetYFrac = offY)
+        },
         onDiscardAvatarPreview = viewModel::discardAvatarPreview,
         onRemoveAvatar = viewModel::removeAvatar,
         onSaveProfile = viewModel::saveProfile,
@@ -176,7 +192,7 @@ fun SettingsScreen(
     onOpenRitualReminders: () -> Unit,
     onOpenAdminDashboard: () -> Unit,
     onPickAvatar: () -> Unit,
-    onSaveAvatarPreview: () -> Unit,
+    onSaveAvatarPreview: (zoom: Float, offsetXFrac: Float, offsetYFrac: Float) -> Unit,
     onDiscardAvatarPreview: () -> Unit,
     onRemoveAvatar: () -> Unit,
     onSaveProfile: (String, List<String>, String) -> Unit,
@@ -204,6 +220,7 @@ fun SettingsScreen(
     var showSignOutDialog by rememberSaveable { mutableStateOf(false) }
     var showDeleteAccountDialog by rememberSaveable { mutableStateOf(false) }
     var showTimePickerDialog by rememberSaveable { mutableStateOf(false) }
+    var showFullAvatarViewer by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(prefs.userName, prefs.selectedGoalIds, prefs.primaryIntentionId, prefs.customIntention) {
         if (!initializedFromPrefs && (
@@ -219,15 +236,120 @@ fun SettingsScreen(
         }
     }
 
-    // Preview confirmation dialog for newly picked profile photo
+    // Dedicated full-screen viewer when user taps their profile picture (does NOT open gallery)
+    if (showFullAvatarViewer) {
+        Dialog(
+            onDismissRequest = { showFullAvatarViewer = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF111116))
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconButton(onClick = { showFullAvatarViewer = false }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = "Close profile photo",
+                            tint = Color(0xFFFFF9F2),
+                        )
+                    }
+                    Text(
+                        text = prefs.userName.ifBlank { account.displayName.orEmpty() }.ifBlank { "Profile Photo" },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFFFFF9F2),
+                    )
+                    TextButton(
+                        onClick = {
+                            showFullAvatarViewer = false
+                            onPickAvatar()
+                        },
+                    ) {
+                        Text(
+                            text = if (prefs.avatarLocalPath.isNotBlank() || prefs.avatarUrl.isNotBlank()) "Change Photo" else "Add Photo",
+                            color = extended.gold,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp, vertical = 96.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val hasPhoto = prefs.avatarLocalPath.isNotBlank() || prefs.avatarUrl.isNotBlank()
+                    val fullLocalBitmap = remember(prefs.avatarLocalPath) {
+                        if (prefs.avatarLocalPath.isNotBlank()) {
+                            runCatching { BitmapFactory.decodeFile(prefs.avatarLocalPath) }.getOrNull()
+                        } else {
+                            null
+                        }
+                    }
+                    if (fullLocalBitmap != null) {
+                        Image(
+                            bitmap = fullLocalBitmap.asImageBitmap(),
+                            contentDescription = "Full profile photo",
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(16.dp)),
+                        )
+                    } else if (hasPhoto) {
+                        ProfileAvatar(
+                            localPath = prefs.avatarLocalPath.takeIf { it.isNotBlank() },
+                            remoteUrl = prefs.avatarUrl.takeIf { it.isNotBlank() },
+                            displayName = prefs.userName.ifBlank { account.displayName.orEmpty() },
+                            size = 260.dp,
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            ProfileAvatar(
+                                localPath = null,
+                                remoteUrl = null,
+                                displayName = prefs.userName.ifBlank { account.displayName.orEmpty() },
+                                size = 180.dp,
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = "No profile photo added yet",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFB3A99E),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Interactive circular Crop & Preview dialog after selecting a new photo
     if (!uiState.avatarPreviewPath.isNullOrBlank()) {
+        val previewPath = uiState.avatarPreviewPath
+        val previewBitmap = remember(previewPath) {
+            runCatching { BitmapFactory.decodeFile(previewPath) }.getOrNull()
+        }
+        var cropZoom by remember(previewPath) { mutableFloatStateOf(1f) }
+        var cropOffsetX by remember(previewPath) { mutableFloatStateOf(0f) }
+        var cropOffsetY by remember(previewPath) { mutableFloatStateOf(0f) }
+
         AlertDialog(
             onDismissRequest = onDiscardAvatarPreview,
             containerColor = extended.secondaryBackground,
             shape = MaterialTheme.shapes.large,
             title = {
                 Text(
-                    text = "Update profile photo",
+                    text = "Crop & preview photo",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onBackground,
                 )
@@ -237,23 +359,59 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    ProfileAvatar(
-                        localPath = uiState.avatarPreviewPath,
-                        remoteUrl = null,
-                        displayName = nameInput,
-                        size = 120.dp,
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(200.dp)
+                            .clip(CircleShape)
+                            .background(extended.cardBackground)
+                            .border(2.dp, extended.accent, CircleShape)
+                            .pointerInput(previewPath) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val sensitivity = 1f / 160f
+                                    cropOffsetX = (cropOffsetX + dragAmount.x * sensitivity).coerceIn(-1f, 1f)
+                                    cropOffsetY = (cropOffsetY + dragAmount.y * sensitivity).coerceIn(-1f, 1f)
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (previewBitmap != null) {
+                            Image(
+                                bitmap = previewBitmap.asImageBitmap(),
+                                contentDescription = "Crop profile photo preview",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer(
+                                        scaleX = cropZoom,
+                                        scaleY = cropZoom,
+                                        translationX = cropOffsetX * 80f,
+                                        translationY = cropOffsetY * 80f,
+                                    ),
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(ReverieSpacing.sm))
                     Text(
-                        text = "This photo will appear on your Reverie profile.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "Drag to reposition · Zoom ${"%.1f".format(cropZoom)}×",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Slider(
+                        value = cropZoom,
+                        onValueChange = { cropZoom = it },
+                        valueRange = 1f..2.5f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = extended.accent,
+                            activeTrackColor = extended.gold,
+                            inactiveTrackColor = extended.progressTrack,
+                        ),
                     )
                 }
             },
             confirmButton = {
                 TextButton(
-                    onClick = onSaveAvatarPreview,
+                    onClick = { onSaveAvatarPreview(cropZoom, cropOffsetX, cropOffsetY) },
                     enabled = !uiState.isSavingProfile,
                 ) {
                     Text("Save photo", color = MaterialTheme.colorScheme.onBackground)
@@ -386,9 +544,7 @@ fun SettingsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clickable(enabled = !uiState.isPreparingAvatar, onClick = onPickAvatar),
+                        modifier = Modifier.size(68.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         ProfileAvatar(
@@ -396,13 +552,18 @@ fun SettingsScreen(
                             remoteUrl = prefs.avatarUrl.takeIf { it.isNotBlank() },
                             displayName = prefs.userName.ifBlank { account.displayName.orEmpty() },
                             size = 64.dp,
+                            modifier = Modifier.clickable(
+                                enabled = !uiState.isPreparingAvatar,
+                                onClick = { showFullAvatarViewer = true },
+                            ),
                         )
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .size(24.dp)
+                                .size(26.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onBackground),
+                                .background(MaterialTheme.colorScheme.onBackground)
+                                .clickable(enabled = !uiState.isPreparingAvatar, onClick = onPickAvatar),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (uiState.isPreparingAvatar) {
@@ -437,18 +598,19 @@ fun SettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        if (prefs.avatarLocalPath.isNotBlank() || prefs.avatarUrl.isNotBlank()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(
-                                    onClick = onPickAvatar,
-                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
-                                ) {
-                                    Text(
-                                        text = "Change photo",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = extended.accent,
-                                    )
-                                }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = onPickAvatar,
+                                enabled = !uiState.isPreparingAvatar,
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = if (prefs.avatarLocalPath.isNotBlank() || prefs.avatarUrl.isNotBlank()) "Change photo" else "Add photo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = extended.accent,
+                                )
+                            }
+                            if (prefs.avatarLocalPath.isNotBlank() || prefs.avatarUrl.isNotBlank()) {
                                 TextButton(
                                     onClick = onRemoveAvatar,
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),

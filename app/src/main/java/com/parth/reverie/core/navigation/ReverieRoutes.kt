@@ -49,7 +49,7 @@ object ReverieRoutes {
         "ritual_focus/$ritualId/$sessionIndex"
 
     fun ritualBuilderRoute(ritualId: Long? = null): String =
-        if (ritualId != null && ritualId > 0L) "ritual_builder?ritualId=$ritualId" else "ritual_builder"
+        if (ritualId != null && ritualId > 0L) "ritual_builder?ritualId=$ritualId" else "ritual_builder?ritualId=-1"
 
     fun ritualHistoryRoute(ritualId: Long): String =
         "ritual_history/$ritualId"

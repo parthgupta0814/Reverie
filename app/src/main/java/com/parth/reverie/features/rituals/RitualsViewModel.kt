@@ -30,6 +30,7 @@ data class RitualsUiState(
     val completedRitualsCount: Int = 0,
     val totalRitualsCount: Int = 0,
     val streakDays: Int = 0,
+    val longestStreakDays: Int = 0,
     val todayItems: List<TodayRitualItem> = emptyList(),
     val allRituals: List<Ritual> = emptyList(),
     val isLoading: Boolean = true,
@@ -80,6 +81,9 @@ class RitualsViewModel @Inject constructor(
             progressRecords = allProgress,
             today = today,
         )
+        val longestStreak = RitualProgressCalculator.calculateLongestStreakDays(
+            progressRecords = allProgress,
+        )
 
         RitualsUiState(
             greeting = DateUtils.greetingForTime(timeProvider.currentTime(), displayName),
@@ -89,6 +93,7 @@ class RitualsViewModel @Inject constructor(
             completedRitualsCount = completedCount,
             totalRitualsCount = items.size,
             streakDays = streak,
+            longestStreakDays = longestStreak,
             todayItems = items,
             allRituals = rituals,
             isLoading = false,

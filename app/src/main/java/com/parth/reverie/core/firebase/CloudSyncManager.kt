@@ -81,6 +81,9 @@ class CloudSyncManager @Inject constructor(
     private val _proEntitlement = MutableStateFlow(ProEntitlement())
     val proEntitlement: StateFlow<ProEntitlement> = _proEntitlement.asStateFlow()
 
+    private val _isRestoringAccountData = MutableStateFlow(false)
+    val isRestoringAccountData: StateFlow<Boolean> = _isRestoringAccountData.asStateFlow()
+
     fun observePendingCount(): Flow<Int> = syncQueueDao.observePendingCount()
 
     fun isOnline(): Boolean {
@@ -150,15 +153,24 @@ class CloudSyncManager @Inject constructor(
         val account = authService.currentState
         val uid = account.uid ?: return Result.failure(IllegalStateException("Please sign in to continue."))
         val prefs = preferencesRepository.preferences.first()
-        if (prefs.lastAuthenticatedUid.isNotBlank() && prefs.lastAuthenticatedUid != uid) {
-            clearLocalUserData()
+        val needsRestoreScreen = !prefs.onboardingCompleted ||
+            (prefs.lastAuthenticatedUid.isNotBlank() && prefs.lastAuthenticatedUid != uid)
+        if (needsRestoreScreen) {
+            _isRestoringAccountData.value = true
         }
-        preferencesRepository.setLastAuthenticatedUid(uid)
-        val result = syncNow()
-        if (result.isFailure) {
-            scheduleAutoSyncWhenConnected()
+        try {
+            if (prefs.lastAuthenticatedUid.isNotBlank() && prefs.lastAuthenticatedUid != uid) {
+                clearLocalUserData()
+            }
+            preferencesRepository.setLastAuthenticatedUid(uid)
+            val result = syncNow()
+            if (result.isFailure) {
+                scheduleAutoSyncWhenConnected()
+            }
+            return result
+        } finally {
+            _isRestoringAccountData.value = false
         }
-        return result
     }
 
     suspend fun syncNow(): Result<CloudSyncCounts> = syncMutex.withLock {

@@ -34,7 +34,10 @@ class VoiceoverRecorder @Inject constructor(
     fun currentDurationMs(): Long =
         if (isRecording) (SystemClock.elapsedRealtime() - startedAtElapsedMs).coerceAtLeast(0L) else 0L
 
-    fun startRecording(): Result<File> {
+    fun startRecording(
+        maxDurationMs: Long = 120_000L,
+        onMaxDurationReached: (() -> Unit)? = null,
+    ): Result<File> {
         if (isRecording) return Result.failure(IllegalStateException("Already recording"))
 
         val outputFile = File(storageManager.getAudioRecordingsDir(), "vo_${UUID.randomUUID()}.m4a")
@@ -51,6 +54,14 @@ class VoiceoverRecorder @Inject constructor(
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 setAudioEncodingBitRate(64_000)
                 setAudioSamplingRate(44_100)
+                if (maxDurationMs > 0L) {
+                    setMaxDuration(maxDurationMs.toInt())
+                }
+                setOnInfoListener { _, what, _ ->
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+                        onMaxDurationReached?.invoke()
+                    }
+                }
                 setOutputFile(outputFile.absolutePath)
                 prepare()
                 start()
