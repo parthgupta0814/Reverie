@@ -359,7 +359,7 @@ fun SlideEditorScreen(
                 OutlinedTextField(
                     value = uiState.affirmationText,
                     onValueChange = onAffirmationChanged,
-                    placeholder = { Text("I am studying at my dream university.") },
+                    placeholder = { Text("Write an affirmation for this slide...") },
                     shape = RoundedCornerShape(16.dp),
                     singleLine = false,
                     minLines = 1,

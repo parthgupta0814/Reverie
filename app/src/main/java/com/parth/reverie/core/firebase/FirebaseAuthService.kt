@@ -1,6 +1,7 @@
 package com.parth.reverie.core.firebase
 
 import com.google.firebase.FirebaseNetworkException
+import com.google.firebase.auth.EmailAuthProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
@@ -23,6 +24,15 @@ data class AuthOperationResult(
     val isNewUser: Boolean = false,
 )
 
+/**
+ * Thrown before deleting cloud data or when Firebase Auth rejects a sensitive operation
+ * because the user's sign-in session is too old.
+ */
+class RecentLoginRequiredException(
+    message: String = "For your security, please verify your identity before deleting your account.",
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
+
 interface ReverieAuthService {
     val currentState: AuthAccountState
     fun observeAuthState(): Flow<AuthAccountState>
@@ -35,8 +45,19 @@ interface ReverieAuthService {
     suspend fun signInWithEmail(email: String, password: String): Result<AuthOperationResult>
     suspend fun sendPasswordReset(email: String): Result<Unit>
     suspend fun updateDisplayName(displayName: String): Result<Unit>
+    fun hasPasswordProvider(): Boolean = false
+    fun hasGoogleProvider(): Boolean = false
+    fun requiresRecentLoginForSensitiveAction(maxAgeMs: Long = RECENT_LOGIN_MAX_AGE_MS): Boolean = false
+    suspend fun reauthenticateWithEmail(password: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Email reauthentication is not available."))
+    suspend fun reauthenticateWithGoogleIdToken(idToken: String): Result<Unit> =
+        Result.failure(UnsupportedOperationException("Google reauthentication is not available."))
     suspend fun signOut()
     suspend fun deleteCurrentAccount(): Result<Unit>
+
+    companion object {
+        const val RECENT_LOGIN_MAX_AGE_MS = 4 * 60_000L
+    }
 }
 
 /**
@@ -166,7 +187,61 @@ class FirebaseAuthServiceImpl @Inject constructor(
         }
     }
 
+    @Volatile
+    private var lastReauthenticatedAtMs: Long = 0L
+
+    override fun hasPasswordProvider(): Boolean =
+        firebaseAuth.currentUser?.providerData?.any { it.providerId == EmailAuthProvider.PROVIDER_ID } == true
+
+    override fun hasGoogleProvider(): Boolean =
+        firebaseAuth.currentUser?.providerData?.any { it.providerId == GoogleAuthProvider.PROVIDER_ID } == true
+
+    override fun requiresRecentLoginForSensitiveAction(maxAgeMs: Long): Boolean {
+        val user = firebaseAuth.currentUser ?: return true
+        val now = System.currentTimeMillis()
+        if (lastReauthenticatedAtMs > 0L && (now - lastReauthenticatedAtMs) <= maxAgeMs) {
+            return false
+        }
+        val lastSignIn = user.metadata?.lastSignInTimestamp ?: 0L
+        return lastSignIn <= 0L || (now - lastSignIn) > maxAgeMs
+    }
+
+    override suspend fun reauthenticateWithEmail(password: String): Result<Unit> {
+        val user = firebaseAuth.currentUser
+            ?: return Result.failure(IllegalStateException("No signed-in account."))
+        val email = user.email
+            ?: return Result.failure(IllegalStateException("Your account does not have an email address."))
+        if (password.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter your password to confirm."))
+        }
+        return runCatching {
+            val credential = EmailAuthProvider.getCredential(email, password)
+            user.reauthenticate(credential).await()
+            lastReauthenticatedAtMs = System.currentTimeMillis()
+            Unit
+        }.recoverCatching { throwable ->
+            throw IllegalStateException(mapFriendlyAuthError(throwable), throwable)
+        }
+    }
+
+    override suspend fun reauthenticateWithGoogleIdToken(idToken: String): Result<Unit> {
+        val user = firebaseAuth.currentUser
+            ?: return Result.failure(IllegalStateException("No signed-in account."))
+        if (idToken.isBlank()) {
+            return Result.failure(IllegalArgumentException("Google sign-in credential was empty."))
+        }
+        return runCatching {
+            val credential = GoogleAuthProvider.getCredential(idToken, null)
+            user.reauthenticate(credential).await()
+            lastReauthenticatedAtMs = System.currentTimeMillis()
+            Unit
+        }.recoverCatching { throwable ->
+            throw IllegalStateException(mapFriendlyAuthError(throwable), throwable)
+        }
+    }
+
     override suspend fun signOut() {
+        lastReauthenticatedAtMs = 0L
         firebaseAuth.signOut()
     }
 
@@ -175,8 +250,12 @@ class FirebaseAuthServiceImpl @Inject constructor(
             ?: return Result.failure(IllegalStateException("No signed-in account to delete."))
         return runCatching {
             user.delete().await()
+            lastReauthenticatedAtMs = 0L
             Unit
         }.recoverCatching { throwable ->
+            if (throwable is FirebaseAuthRecentLoginRequiredException) {
+                throw RecentLoginRequiredException(cause = throwable)
+            }
             throw IllegalStateException(mapFriendlyAuthError(throwable), throwable)
         }
     }

@@ -262,8 +262,16 @@ class CloudSyncManager @Inject constructor(
         debounceJob?.cancel()
         val uid = authService.currentState.uid
             ?: return Result.failure(IllegalStateException("No signed-in account."))
+        if (authService.requiresRecentLoginForSensitiveAction()) {
+            return Result.failure(RecentLoginRequiredException())
+        }
         return runCatching {
-            runCatching { avatarManager.deleteAvatar(uid, preferencesRepository.preferences.first().avatarLocalPath) }
+            // Re-verify session freshness right before removing cloud records to minimize partial deletes
+            if (authService.requiresRecentLoginForSensitiveAction()) {
+                throw RecentLoginRequiredException()
+            }
+            val localAvatarPath = preferencesRepository.preferences.first().avatarLocalPath
+            runCatching { avatarManager.deleteAvatar(uid, localAvatarPath) }
             firestoreSyncService.deleteAllUserCloudData(uid)
             authService.deleteCurrentAccount().getOrThrow()
             clearLocalUserData()

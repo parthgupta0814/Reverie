@@ -26,6 +26,7 @@ object ReverieRoutes {
     const val TIME_CAPSULE = "time_capsule"
 
     const val SETTINGS = "settings"
+    const val MANAGE_ACCOUNT = "manage_account"
     const val AUTH = "auth"
     const val NOTIFICATION_PERMISSION = "notification_permission"
 

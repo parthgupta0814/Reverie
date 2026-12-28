@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.parth.reverie.core.firebase.AdminAnalyticsRepository
 import com.parth.reverie.core.firebase.CloudSyncManager
 import com.parth.reverie.core.firebase.ProfileAvatarManager
+import com.parth.reverie.core.firebase.RecentLoginRequiredException
 import com.parth.reverie.core.firebase.ReverieAuthService
 import com.parth.reverie.core.notifications.DailyReminderScheduler
 import com.parth.reverie.domain.models.AuthAccountState
@@ -40,6 +41,10 @@ data class SettingsUiState(
     val hasNotificationPermission: Boolean = true,
     val systemNotificationsEnabled: Boolean = true,
     val isAdmin: Boolean = false,
+    val showReauthDialog: Boolean = false,
+    val reauthErrorMessage: String? = null,
+    val hasPasswordProvider: Boolean = false,
+    val hasGoogleProvider: Boolean = false,
 )
 
 private data class SettingsFeedback(
@@ -49,6 +54,8 @@ private data class SettingsFeedback(
     val errorMessage: String? = null,
     val avatarPreviewPath: String? = null,
     val isPreparingAvatar: Boolean = false,
+    val showReauthDialog: Boolean = false,
+    val reauthErrorMessage: String? = null,
 )
 
 @HiltViewModel
@@ -101,6 +108,10 @@ class SettingsViewModel @Inject constructor(
             hasNotificationPermission = dailyReminderScheduler.hasNotificationPermission(),
             systemNotificationsEnabled = dailyReminderScheduler.areSystemNotificationsEnabled(),
             isAdmin = isAdmin,
+            showReauthDialog = fb.showReauthDialog,
+            reauthErrorMessage = fb.reauthErrorMessage,
+            hasPasswordProvider = authService.hasPasswordProvider(),
+            hasGoogleProvider = authService.hasGoogleProvider(),
         )
     }.stateIn(
         scope = viewModelScope,
@@ -110,6 +121,8 @@ class SettingsViewModel @Inject constructor(
             hasNotificationPermission = dailyReminderScheduler.hasNotificationPermission(),
             systemNotificationsEnabled = dailyReminderScheduler.areSystemNotificationsEnabled(),
             isAdmin = false,
+            hasPasswordProvider = authService.hasPasswordProvider(),
+            hasGoogleProvider = authService.hasGoogleProvider(),
         ),
     )
 
@@ -333,7 +346,51 @@ class SettingsViewModel @Inject constructor(
 
     fun deleteAccount() {
         viewModelScope.launch {
-            feedback.update { it.copy(isAccountActionRunning = true, errorMessage = null, statusMessage = null) }
+            feedback.update {
+                it.copy(
+                    isAccountActionRunning = true,
+                    errorMessage = null,
+                    statusMessage = null,
+                    reauthErrorMessage = null,
+                )
+            }
+            val result = cloudSyncManager.deleteAccountAndAllData()
+            feedback.update {
+                result.fold(
+                    onSuccess = { SettingsFeedback() },
+                    onFailure = { err ->
+                        if (err is RecentLoginRequiredException) {
+                            it.copy(
+                                isAccountActionRunning = false,
+                                showReauthDialog = true,
+                                reauthErrorMessage = null,
+                            )
+                        } else {
+                            it.copy(
+                                isAccountActionRunning = false,
+                                errorMessage = err.message ?: "Could not delete your account right now.",
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    fun reauthAndDeleteWithEmail(password: String) {
+        viewModelScope.launch {
+            feedback.update { it.copy(isAccountActionRunning = true, reauthErrorMessage = null, errorMessage = null) }
+            val reauth = authService.reauthenticateWithEmail(password)
+            if (reauth.isFailure) {
+                feedback.update {
+                    it.copy(
+                        isAccountActionRunning = false,
+                        reauthErrorMessage = reauth.exceptionOrNull()?.message
+                            ?: "Could not verify your password. Please try again.",
+                    )
+                }
+                return@launch
+            }
             val result = cloudSyncManager.deleteAccountAndAllData()
             feedback.update {
                 result.fold(
@@ -341,12 +398,61 @@ class SettingsViewModel @Inject constructor(
                     onFailure = { err ->
                         it.copy(
                             isAccountActionRunning = false,
-                            errorMessage = err.message ?: "Could not delete your account right now.",
+                            showReauthDialog = err is RecentLoginRequiredException,
+                            reauthErrorMessage = if (err is RecentLoginRequiredException) err.message else null,
+                            errorMessage = if (err !is RecentLoginRequiredException) {
+                                err.message ?: "Could not delete your account right now."
+                            } else {
+                                null
+                            },
                         )
                     },
                 )
             }
         }
+    }
+
+    fun reauthAndDeleteWithGoogleIdToken(idToken: String) {
+        viewModelScope.launch {
+            feedback.update { it.copy(isAccountActionRunning = true, reauthErrorMessage = null, errorMessage = null) }
+            val reauth = authService.reauthenticateWithGoogleIdToken(idToken)
+            if (reauth.isFailure) {
+                feedback.update {
+                    it.copy(
+                        isAccountActionRunning = false,
+                        reauthErrorMessage = reauth.exceptionOrNull()?.message
+                            ?: "Google verification failed. Please try again.",
+                    )
+                }
+                return@launch
+            }
+            val result = cloudSyncManager.deleteAccountAndAllData()
+            feedback.update {
+                result.fold(
+                    onSuccess = { SettingsFeedback() },
+                    onFailure = { err ->
+                        it.copy(
+                            isAccountActionRunning = false,
+                            showReauthDialog = err is RecentLoginRequiredException,
+                            reauthErrorMessage = if (err is RecentLoginRequiredException) err.message else null,
+                            errorMessage = if (err !is RecentLoginRequiredException) {
+                                err.message ?: "Could not delete your account right now."
+                            } else {
+                                null
+                            },
+                        )
+                    },
+                )
+            }
+        }
+    }
+
+    fun onGoogleReauthError(message: String) {
+        feedback.update { it.copy(isAccountActionRunning = false, reauthErrorMessage = message) }
+    }
+
+    fun dismissReauthDialog() {
+        feedback.update { it.copy(showReauthDialog = false, reauthErrorMessage = null) }
     }
 
     fun clearStatusMessage() {

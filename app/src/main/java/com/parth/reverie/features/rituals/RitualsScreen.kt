@@ -31,24 +31,35 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.LocalFireDepartment
+import androidx.compose.material.icons.outlined.ManageAccounts
 import androidx.compose.material.icons.outlined.NightsStay
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.WbSunny
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -57,11 +68,16 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.parth.reverie.core.designsystem.components.AppCard
+import com.parth.reverie.core.designsystem.components.CustomTextField
 import com.parth.reverie.core.designsystem.components.EmptyState
+import com.parth.reverie.core.designsystem.components.GoalsMultiSelectGrid
 import com.parth.reverie.core.designsystem.components.LoadingState
+import com.parth.reverie.core.designsystem.components.PrimaryButton
 import com.parth.reverie.core.designsystem.components.ProgressRing
 import com.parth.reverie.core.designsystem.theme.ReverieSpacing
 import com.parth.reverie.core.designsystem.theme.ReverieThemeDefaults
+import com.parth.reverie.core.firebase.ProfileAvatar
+import com.parth.reverie.domain.models.GoalSelectionCodec
 import com.parth.reverie.domain.models.RitualType
 import com.parth.reverie.domain.models.SessionStatus
 import com.parth.reverie.domain.models.TodayRitualItem
@@ -69,6 +85,7 @@ import com.parth.reverie.domain.models.TodayRitualItem
 @Composable
 fun RitualsRoute(
     onOpenSettings: () -> Unit,
+    onOpenManageAccount: () -> Unit,
     onOpenFocusSession: (ritualId: Long, sessionIndex: Int) -> Unit,
     onOpenRitualBuilder: (ritualId: Long?) -> Unit,
     onOpenRitualHistory: (ritualId: Long) -> Unit,
@@ -85,6 +102,9 @@ fun RitualsRoute(
         RitualsScreen(
             uiState = uiState,
             onOpenSettings = onOpenSettings,
+            onOpenManageAccount = onOpenManageAccount,
+            onSaveDailyIntention = viewModel::saveDailyIntention,
+            onClearIntentionError = viewModel::clearIntentionError,
             onOpenFocusSession = onOpenFocusSession,
             onOpenRitualBuilder = onOpenRitualBuilder,
             onOpenRitualHistory = onOpenRitualHistory,
@@ -99,6 +119,9 @@ fun RitualsRoute(
 fun RitualsScreen(
     uiState: RitualsUiState,
     onOpenSettings: () -> Unit,
+    onOpenManageAccount: () -> Unit = onOpenSettings,
+    onSaveDailyIntention: (selectedGoalIds: List<String>, customIntention: String) -> Unit = { _, _ -> },
+    onClearIntentionError: () -> Unit = {},
     onOpenFocusSession: (ritualId: Long, sessionIndex: Int) -> Unit = { _, _ -> },
     onOpenRitualBuilder: (ritualId: Long?) -> Unit = {},
     onOpenRitualHistory: (ritualId: Long) -> Unit = {},
@@ -107,6 +130,42 @@ fun RitualsScreen(
     onOpenAudioPlayer: () -> Unit = {},
 ) {
     val extended = ReverieThemeDefaults.colors
+    var showProfileMenu by rememberSaveable { mutableStateOf(false) }
+    var showDailyIntentionSheet by rememberSaveable { mutableStateOf(false) }
+
+    if (showProfileMenu) {
+        ProfileMenuBottomSheet(
+            displayName = uiState.displayName,
+            email = uiState.email,
+            avatarLocalPath = uiState.avatarLocalPath.takeIf { it.isNotBlank() },
+            avatarUrl = uiState.avatarUrl.takeIf { it.isNotBlank() },
+            onDismiss = { showProfileMenu = false },
+            onManageAccount = {
+                showProfileMenu = false
+                onOpenManageAccount()
+            },
+            onOpenSettings = {
+                showProfileMenu = false
+                onOpenSettings()
+            },
+        )
+    }
+
+    if (showDailyIntentionSheet) {
+        DailyIntentionBottomSheet(
+            initialGoalIds = uiState.selectedGoalIds,
+            initialCustomIntention = uiState.customIntention,
+            isSaving = uiState.isSavingIntention,
+            savedTick = uiState.intentionSavedTick,
+            errorMessage = uiState.intentionErrorMessage,
+            onClearError = onClearIntentionError,
+            onSave = onSaveDailyIntention,
+            onDismiss = {
+                onClearIntentionError()
+                showDailyIntentionSheet = false
+            },
+        )
+    }
 
     Box(
         modifier = Modifier
@@ -134,13 +193,13 @@ fun RitualsScreen(
                 .padding(horizontal = ReverieSpacing.ScreenHorizontal)
                 .padding(top = ReverieSpacing.sm, bottom = ReverieSpacing.xxl),
         ) {
-            // Top greeting header
+            // Top greeting header with profile avatar menu trigger
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).padding(end = ReverieSpacing.sm)) {
                     Text(
                         text = uiState.formattedDate,
                         style = MaterialTheme.typography.labelSmall,
@@ -160,21 +219,36 @@ fun RitualsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Open preferences and settings",
-                        tint = MaterialTheme.colorScheme.onBackground,
+                Box(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .clip(CircleShape)
+                        .border(1.5.dp, extended.accent.copy(alpha = 0.45f), CircleShape)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Open account and settings menu",
+                            onClick = { showProfileMenu = true },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ProfileAvatar(
+                        localPath = uiState.avatarLocalPath.takeIf { it.isNotBlank() },
+                        remoteUrl = uiState.avatarUrl.takeIf { it.isNotBlank() },
+                        displayName = uiState.displayName,
+                        size = 42.dp,
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(ReverieSpacing.lg))
 
-            // Daily Intention peach card (matching collage)
+            // Daily Intention peach card — opens dedicated Daily Intention editor bottom sheet
             AppCard(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = onOpenSettings,
+                onClick = {
+                    onClearIntentionError()
+                    showDailyIntentionSheet = true
+                },
                 containerColor = extended.cardBackground,
                 shape = RoundedCornerShape(20.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
@@ -654,4 +728,245 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFourPointTinySt
         close()
     }
     drawPath(path = path, color = color)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProfileMenuBottomSheet(
+    displayName: String,
+    email: String,
+    avatarLocalPath: String?,
+    avatarUrl: String?,
+    onDismiss: () -> Unit,
+    onManageAccount: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val extended = ReverieThemeDefaults.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = extended.secondaryBackground,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = ReverieSpacing.ScreenHorizontal)
+                .padding(bottom = ReverieSpacing.xl),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ProfileAvatar(
+                    localPath = avatarLocalPath,
+                    remoteUrl = avatarUrl,
+                    displayName = displayName,
+                    size = 52.dp,
+                )
+                Spacer(modifier = Modifier.width(ReverieSpacing.md))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayName.ifBlank { "Your Account" },
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (email.isNotBlank()) {
+                        Text(
+                            text = email,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(ReverieSpacing.md))
+            HorizontalDivider(color = extended.divider)
+            Spacer(modifier = Modifier.height(ReverieSpacing.sm))
+
+            ProfileMenuRow(
+                icon = Icons.Outlined.ManageAccounts,
+                title = "Manage Account",
+                subtitle = "Profile photo, name, goals & account",
+                onClick = onManageAccount,
+            )
+            Spacer(modifier = Modifier.height(ReverieSpacing.xs))
+            ProfileMenuRow(
+                icon = Icons.Outlined.Settings,
+                title = "Settings",
+                subtitle = "Theme, reminders, audio & preferences",
+                onClick = onOpenSettings,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProfileMenuRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    val extended = ReverieThemeDefaults.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(extended.cardBackground),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = extended.accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Icon(
+            imageVector = Icons.Outlined.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DailyIntentionBottomSheet(
+    initialGoalIds: List<String>,
+    initialCustomIntention: String,
+    isSaving: Boolean,
+    savedTick: Int,
+    errorMessage: String?,
+    onClearError: () -> Unit,
+    onSave: (selectedGoalIds: List<String>, customIntention: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val extended = ReverieThemeDefaults.colors
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedGoalIds by rememberSaveable { mutableStateOf(initialGoalIds) }
+    var customIntention by rememberSaveable { mutableStateOf(initialCustomIntention) }
+    val openingTick = remember { savedTick }
+
+    LaunchedEffect(savedTick) {
+        if (savedTick > openingTick) {
+            onDismiss()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = extended.secondaryBackground,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ReverieSpacing.ScreenHorizontal)
+                .padding(bottom = ReverieSpacing.xl),
+        ) {
+            Text(
+                text = "Daily Intention",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Set your focus and update the goals guiding today.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(ReverieSpacing.lg))
+
+            CustomTextField(
+                value = customIntention,
+                onValueChange = {
+                    customIntention = it.take(120)
+                    onClearError()
+                },
+                label = "Your daily intention",
+                placeholder = "Write your quiet focus for today",
+                singleLine = false,
+                minLines = 2,
+                maxLines = 4,
+            )
+
+            Spacer(modifier = Modifier.height(ReverieSpacing.lg))
+
+            Text(
+                text = "Selected goals",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Choose all goals that feel meaningful right now.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(ReverieSpacing.sm))
+
+            GoalsMultiSelectGrid(
+                selectedGoalIds = selectedGoalIds,
+                onToggleGoal = { goal ->
+                    selectedGoalIds = GoalSelectionCodec.toggle(selectedGoalIds, goal.id)
+                    onClearError()
+                },
+            )
+
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(ReverieSpacing.sm))
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(ReverieSpacing.lg))
+
+            PrimaryButton(
+                text = "Save Changes",
+                isLoading = isSaving,
+                enabled = !isSaving,
+                onClick = { onSave(selectedGoalIds, customIntention) },
+            )
+        }
+    }
 }

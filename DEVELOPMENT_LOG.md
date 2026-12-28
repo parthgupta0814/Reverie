@@ -511,3 +511,43 @@
   - SHA-256: `7032b7af231a8318eb5e6dc06346a932371a10fd5ad1e3d846426e19a7801b43`
   - Verification: ZIP clean, `apksigner verify` confirms `Missing META-INF/MANIFEST.MF`, zero signing files in `META-INF/` (genuinely unsigned).
 - **Honest Limitations:** No Android emulator/hardware encoders in this VM for live `MediaCodec`/`MediaMuxer` export verification across device chipsets. Firebase Storage bucket `gs://smurfy-computer-df38q.firebasestorage.app` still returns `404` (not yet enabled in Firebase Console), so voice note Storage calls degrade gracefully without crashing until provisioned.
+
+---
+
+## Milestone 9: Home Screen UX Improvements, Mind Movie Affirmation Default & Profile Management
+
+**Date:** 2026-12-28  
+**Status:** Complete — Built, Tested, Linted & Unsigned Release APK Verified
+
+### 1. Part 1 — Neutral Mind Movie Slide Affirmation Placeholder
+- **Root Cause:** `SlideEditorScreen.kt:362` had hardcoded `placeholder = { Text("I am studying at my dream university.") }`.
+- **Fix:** Replaced with neutral placeholder `"Write an affirmation for this slide..."`. Verified zero remaining references to `"dream university"` in `app/src/main/`, default field value remains `""`, placeholder is never saved, and existing slides remain untouched.
+
+### 2. Part 2 — Dedicated Daily Intention Editor Sheet
+- **Root Cause:** `RitualsScreen.kt:177` wired Daily Intention `AppCard(onClick = onOpenSettings, ...)` directly to Settings.
+- **Fix:** Extended `RitualsUiState` & `RitualsViewModel` with `displayName`, `email`, `avatarLocalPath`, `avatarUrl`, `selectedGoalIds`, `customIntention`, saving/error feedback, and `saveDailyIntention()` backed by `SaveUserProfileUseCase` (persisting Room + DataStore + auto-syncing to Firebase while preserving avatar/name/email). Added `DailyIntentionBottomSheet` in `RitualsScreen.kt` with multiline intention field, `GoalsMultiSelectGrid`, loading/error states, and automatic close + home refresh upon save.
+
+### 3. Parts 3 & 4 — Home Screen Profile Avatar & Compact Profile Menu
+- Removed the standalone Settings gear `IconButton` beside the greeting on `RitualsScreen.kt`.
+- Replaced it with circular `ProfileAvatar` (`42.dp`, subtle theme-matching border, cached via `LocalBitmapCache`, clean monogram/icon fallback, auto-updated when avatar changes).
+- Tapping the avatar opens compact `ProfileMenuBottomSheet` displaying avatar, display name, email, and two primary options: **Manage Account** (`ReverieRoutes.MANAGE_ACCOUNT`) and **Settings** (`ReverieRoutes.SETTINGS`). Supports back navigation, outside-tap dismissal, and both Warm Ivory / Evening Dark themes.
+
+### 4. Parts 5 & 6 — Dedicated Manage Account Screen & Safe Account Deletion
+- Extracted shared dialogs (`FullAvatarViewerDialog`, `AvatarCropPreviewDialog`, `DeleteAccountConfirmDialog`, `ReauthenticateForDeletionDialog`) into `features/settings/ProfilePhotoDialogs.kt`.
+- Added `RecentLoginRequiredException`, `hasPasswordProvider()`, `hasGoogleProvider()`, `requiresRecentLoginForSensitiveAction()`, `reauthenticateWithEmail()`, and `reauthenticateWithGoogleIdToken()` in `FirebaseAuthService.kt` (tracking `lastReauthenticatedAtMs` for immediate session freshness).
+- Hardened `CloudSyncManager.deleteAccountAndAllData()` to verify recent login **before** deleting any Firestore documents or Storage files, preventing half-deleted inconsistent accounts.
+- Built dedicated `ManageAccountScreen.kt` reusing `SettingsViewModel` (zero duplicate profile storage or Firebase listeners): full-screen dark `#111116` avatar viewer on tap, gallery picker + interactive circular crop dialog, editable display name / selected goals / daily intention, confirmation-gated **Sign Out** (preserves cloud data), and explicit checkbox-confirmed **Delete Account** with email/password or Google reauthentication flow.
+- Registered `ReverieRoutes.MANAGE_ACCOUNT` (bottom bar hidden) in `ReverieRoutes.kt` & `ReverieNavHost.kt`. Simplified `SettingsScreen.kt` Account section to a compact card linking to Manage Account while preserving Notifications & Reminders, Appearance, Sound & Audio, and Admin Dashboard.
+
+### 5. Build, Test, Lint & Unsigned Release APK Verification
+- **Added `Milestone9UxAndProfileTest.kt` (5/5):** `MANAGE_ACCOUNT` hides bottom bar, `saveDailyIntention()` updates home state and preserves metadata, safe clearing of custom intention, `RecentLoginRequiredException` threshold check, and `GoalSelectionCodec` multi-select toggling.
+- **Test compilation fixes resolved:** Updated `InMemoryPrefsRepo` / `EmptyRitualRepo` fakes to match repository interfaces and switched `CAREER_SUCCESS` → `MainIntention.STUDY_CAREER`.
+- **`testDebugUnitTest`:** **102/102 PASSED** (`0` failures, `0` errors, `0` skipped).
+- **`lintDebug` & `lintVitalRelease`:** PASS (`0` errors, `78` warnings).
+- **`assembleRelease` (unsigned):** PASS — `app/build/outputs/apk/release/app-release-unsigned.apk`
+  - Package: `com.parth.reverie` (`versionCode = 2`, `versionName = "0.6.1"`, `minSdk = 26`, `targetSdk = 35`)
+  - Size: **`3,757,799 bytes`**
+  - SHA-256: `cfdfb064ab0fe25a9cefe01810b84c2c94c325f05342a975f4ae51026e052550`
+  - Verification: ZIP clean, `apksigner verify` confirms `Missing META-INF/MANIFEST.MF`, zero signing files in `META-INF/` (genuinely unsigned).
+- **Honest Limitations:** No Android emulator/physical device in this headless VM for live interactive UI/reauthentication/Storage testing; on-device QA recommended for Google reauthentication, email password reauthentication, Warm Ivory + Evening Dark visual pass, and avatar persistence across app restart.
+

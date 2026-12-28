@@ -45,6 +45,7 @@ import com.parth.reverie.features.rituals.builder.RitualBuilderRoute
 import com.parth.reverie.features.rituals.focus.RitualFocusRoute
 import com.parth.reverie.features.rituals.history.RitualHistoryRoute
 import com.parth.reverie.features.rituals.reminders.RitualRemindersRoute
+import com.parth.reverie.features.settings.ManageAccountRoute
 import com.parth.reverie.features.settings.SettingsRoute
 import com.parth.reverie.features.timecapsule.TimeCapsuleRoute
 import com.parth.reverie.features.timecapsule.detail.CapsuleDetailRoute
@@ -154,6 +155,7 @@ fun ReverieApp(
                     composable(ReverieRoutes.RITUALS) {
                         RitualsRoute(
                             onOpenSettings = { navController.navigate(ReverieRoutes.SETTINGS) },
+                            onOpenManageAccount = { navController.navigate(ReverieRoutes.MANAGE_ACCOUNT) },
                             onOpenFocusSession = { ritualId, sessionIndex ->
                                 navController.navigate(ReverieRoutes.ritualFocusRoute(ritualId, sessionIndex))
                             },
@@ -216,8 +218,14 @@ fun ReverieApp(
                     composable(ReverieRoutes.SETTINGS) {
                         SettingsRoute(
                             onBack = { navController.popBackStack() },
+                            onOpenManageAccount = { navController.navigate(ReverieRoutes.MANAGE_ACCOUNT) },
                             onOpenRitualReminders = { navController.navigate(ReverieRoutes.RITUAL_REMINDERS) },
                             onOpenAdminDashboard = { navController.navigate(ReverieRoutes.ADMIN_DASHBOARD) },
+                        )
+                    }
+                    composable(ReverieRoutes.MANAGE_ACCOUNT) {
+                        ManageAccountRoute(
+                            onBack = { navController.popBackStack() },
                         )
                     }
 
