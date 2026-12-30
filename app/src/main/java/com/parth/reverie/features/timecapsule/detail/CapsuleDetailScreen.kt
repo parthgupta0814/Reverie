@@ -260,13 +260,28 @@ fun CapsuleDetailScreen(
 
             Spacer(modifier = Modifier.height(ReverieSpacing.sm))
 
+            var replayOpenedReveal by remember(capsule.id) { mutableStateOf(false) }
+            LaunchedEffect(capsule.id, status) {
+                if (status == CapsuleStatus.OPENED) {
+                    delay(60L)
+                    replayOpenedReveal = true
+                } else {
+                    replayOpenedReveal = false
+                }
+            }
+
             val openProgress = when {
                 uiState.isUnlockAnimating -> 1f
-                status == CapsuleStatus.OPENED -> 1f
+                status == CapsuleStatus.OPENED && replayOpenedReveal -> 1f
                 else -> 0f
             }
+            val envelopeHeight by androidx.compose.animation.core.animateDpAsState(
+                targetValue = if (status == CapsuleStatus.OPENED) 216.dp else 238.dp,
+                animationSpec = androidx.compose.animation.core.tween(durationMillis = 480),
+                label = "envelopeContainerHeight",
+            )
             SealedEnvelopeIllustration(
-                height = if (status == CapsuleStatus.OPENED) 184.dp else 240.dp,
+                height = envelopeHeight,
                 openProgress = openProgress,
                 sealStampScale = sealStampScale,
                 glowReady = status == CapsuleStatus.READY_TO_OPEN,

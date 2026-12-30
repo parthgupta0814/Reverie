@@ -12,7 +12,7 @@ rules_version = '2';
 // - /users/{userId}/affirmations/{docId}: owner-only CRUD, bounded text, immutable id & createdAtEpochMs
 // - /users/{userId}/dailyProgress/{dateIso}: owner-only CRUD, dateIso bound to document ID
 // - /users/{userId}/visionBoards/{docId}: metadata only (mediaSyncStatus), no raw binaries, immutable id & createdAtEpochMs
-// - /users/{userId}/timeCapsules/{capsuleId}: forward-only state machine, sealed content immutable, voice <= 15000ms
+// - /users/{userId}/timeCapsules/{capsuleId}: forward-only state machine, sealed content immutable, voice <= 120000ms
 // - /users/{userId}/timeCapsules/{capsuleId}/replies/{replyId}: immutable updates blocked; delete allowed solely for user/account deletion
 //
 // Access Matrix

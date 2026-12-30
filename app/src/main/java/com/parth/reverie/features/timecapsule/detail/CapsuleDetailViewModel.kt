@@ -5,6 +5,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.parth.reverie.core.common.TimeProvider
+import com.parth.reverie.core.common.readLongArg
 import com.parth.reverie.core.notifications.TimeCapsuleNotificationScheduler
 import com.parth.reverie.domain.models.CapsuleReply
 import com.parth.reverie.domain.models.CapsuleStatus
@@ -42,9 +43,7 @@ class CapsuleDetailViewModel @Inject constructor(
     private val timeProvider: TimeProvider,
 ) : ViewModel() {
 
-    private val capsuleId: Long = savedStateHandle.get<Long>("capsuleId")
-        ?: savedStateHandle.get<String>("capsuleId")?.toLongOrNull()
-        ?: -1L
+    private val capsuleId: Long = savedStateHandle.readLongArg("capsuleId", -1L)
     private val justSealedArg: Boolean = savedStateHandle.get<Boolean>("justSealed") ?: false
 
     private val currentEpochMs = MutableStateFlow(timeProvider.nowEpochMs())
@@ -101,13 +100,14 @@ class CapsuleDetailViewModel @Inject constructor(
 
     fun openCapsule() {
         val current = uiState.value.capsule ?: return
+        if (isUnlockAnimating.value) return
         val now = timeProvider.nowEpochMs()
         if (current.effectiveStatus(now) != CapsuleStatus.READY_TO_OPEN) return
 
         viewModelScope.launch {
             isUnlockAnimating.value = true
-            // Let the envelope flap unfold and letter reveal animate smoothly
-            delay(850L)
+            // Let the envelope flap unfold and letter emerge completely before transitioning
+            delay(880L)
             val opened = timeCapsuleRepository.openCapsule(current.id, timeProvider.nowEpochMs())
             if (opened) {
                 notificationScheduler.cancelForCapsule(current.id)

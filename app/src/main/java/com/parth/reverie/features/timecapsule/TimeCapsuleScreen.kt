@@ -166,7 +166,7 @@ fun TimeCapsuleScreen(
             val featuredStatus = featured?.effectiveStatus(uiState.nowEpochMs)
             SealedEnvelopeIllustration(
                 height = 224.dp,
-                openProgress = if (featuredStatus == CapsuleStatus.OPENED) 0.78f else 0f,
+                openProgress = if (featuredStatus == CapsuleStatus.OPENED) 0.92f else 0f,
                 glowReady = featuredStatus == CapsuleStatus.READY_TO_OPEN,
             )
 

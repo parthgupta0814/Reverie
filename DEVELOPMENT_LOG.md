@@ -551,3 +551,19 @@
   - Verification: ZIP clean, `apksigner verify` confirms `Missing META-INF/MANIFEST.MF`, zero signing files in `META-INF/` (genuinely unsigned).
 - **Honest Limitations:** No Android emulator/physical device in this headless VM for live interactive UI/reauthentication/Storage testing; on-device QA recommended for Google reauthentication, email password reauthentication, Warm Ivory + Evening Dark visual pass, and avatar persistence across app restart.
 
+---
+
+## Final Milestone: Time Capsule Fix, Full Audit, Unsigned Release APK & Documentation
+
+**Date:** 2026-12-30  
+**Status:** Complete — Built, Tested (`105/105`), Linted (`0` errors), Unsigned Release APK Verified
+
+- **Time Capsule Animation Fix (`EnvelopeIllustration.kt`, `CapsuleDetailScreen.kt`, `CapsuleDetailViewModel.kt`, `TimeCapsuleScreen.kt`):**
+  - Fixed root cause where the opened top triangular flap drew *after* the emerging letter sheet and cramped at the top bound.
+  - Added pure testable `EnvelopeGeometryCalculator` with two-stage motion (`0.0–0.55` settle, `0.55–1.0` strictly monotonic letter lift), proper front-to-back flap transition at `0.50`, open top mouth border, repeatable reveal replay, smooth `animateDpAsState` height transition, type-safe `readLongArg("capsuleId", -1L)`, and double-tap unlock guard.
+- **Full Stability Audit:** Verified zero `TODO`/`FIXME`/`NotImplementedError` stubs, clean `release()`/`onCleared()` cleanup across all audio/media owners, strict owner isolation & server-only entitlements in `firestore.rules` (updated header comment `15000ms → 120000ms`), and R8 keep rules intact.
+- **Added `FinalReleaseEnvelopeAnimationTest.kt` (3/3):** Caught and resolved a 2.7px mid-transition dip around `0.50`.
+- **Verification:** `105/105` unit tests passed, `0` lint errors (`78` warnings), `Reverie-Unsigned-Release.apk` (`3,757,799 bytes`, SHA-256 `555e2a0553c09045cd27e8546b0299f8ae659ae5c49c15e81d9e1fafb2cd1be6`, `com.parth.reverie`, genuinely unsigned).
+- **Documentation Added/Updated:** Rewrote `README.md`; created `CHANGELOG.md` and `BUILD_LOG.md`.
+
+
